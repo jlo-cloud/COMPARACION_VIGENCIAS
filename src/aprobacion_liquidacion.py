@@ -2,8 +2,12 @@
 Aprobacion de la liquidacion: compara lo que liquidamos nosotros con lo que
 liquido Sistemas, predio por predio.
 
-Regla:  |avaluo liquidado - AVALPRED del export| < $1.000  ->  APROBADO
-        cualquier otra cosa                                ->  NO APROBADO
+Regla (como el aprobador 2025, cada una por separado):
+        |avaluo liquidado - AVALPRED del export|                    < $1.000
+        |terreno liquidado - VTER|                                  < $1.000
+        |construcciones + anexos liquidados - (VCONST + VANEXO)|    < $1.000
+        las tres                 ->  APROBADO
+        cualquier otra cosa      ->  NO APROBADO
 
 Tambien queda NO APROBADO el predio que no esta en el export y el que no se
 liquido (excluido por pre-inconsistencias). Y, con VALIDACIONES_BLOQUEAN, el
@@ -75,14 +79,14 @@ COLUMNAS = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "CONDICION", "CASO
             "AVALUO_LIQ", "AVALPRED_SISTEMAS", "DIFERENCIA",
             "TERRENO_LIQ", "VTER_SISTEMAS", "DIF_TERRENO",
             "CONSTRUCCIONES_LIQ", "VCONST_SISTEMAS", "DIF_CONSTRUCCIONES",
-            "ANEXOS_LIQ", "VANEXO_SISTEMAS", "DIF_ANEXOS",
+            "ANEXOS_LIQ", "VANEXO_SISTEMAS", "DIF_ANEXOS", "DIF_CONST_Y_ANEXOS",
             "ORIGEN_TERRENO", "N_CONSTRUCCIONES", "SIN_VALOR_MODELO", "SIN_VALOR_ESPECIAL",
             "SIN_VALOR_SIN_TABLA", "SIN_VALOR_ANEXO", "SIN_VALOR_TABLA",
             "MEJORA", "PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL", "ESTRPRED",
             "REQUIERE_ESTRATO", "AVALPRED_BASE", "VAR_AVALUO", "RANGO_VARIACION"]
 PESOS = {"AVALUO_LIQ", "AVALPRED_SISTEMAS", "DIFERENCIA", "TERRENO_LIQ", "VTER_SISTEMAS",
          "DIF_TERRENO", "CONSTRUCCIONES_LIQ", "VCONST_SISTEMAS", "DIF_CONSTRUCCIONES", "ANEXOS_LIQ",
-         "VANEXO_SISTEMAS", "DIF_ANEXOS", "AVALPRED_BASE", "VALOR_CAT_LIQ", "VALOR_SISTEMAS",
+         "VANEXO_SISTEMAS", "DIF_ANEXOS", "DIF_CONST_Y_ANEXOS", "AVALPRED_BASE", "VALOR_CAT_LIQ", "VALOR_SISTEMAS",
          "VALOR_COM_LIQ", "VM2"}
 
 
@@ -284,13 +288,23 @@ def aprobar(p: pd.DataFrame, e: pd.DataFrame, perfil: pd.DataFrame = None) -> pd
 
     t["DIFERENCIA"] = (num(t["AVALUO_LIQ"]) - num(t["AVALPRED_SISTEMAS"])).where(t["_merge"].eq("both"))
     cuadra = t["_merge"].eq("both") & (t["DIFERENCIA"].abs() < TOLERANCIA)
-    t["ESTADO"] = np.where(cuadra & ~(falla & VALIDACIONES_BLOQUEAN), "APROBADO", "NO APROBADO")
 
     motivos = []
     for comp, sis in (("TERRENO", "VTER"), ("CONSTRUCCIONES", "VCONST"), ("ANEXOS", "VANEXO")):
         if f"{sis}_SISTEMAS" in t.columns:
             t[f"DIF_{comp}"] = (num(t[f"{comp}_LIQ"]) - num(t[f"{sis}_SISTEMAS"])).where(t["_merge"].eq("both"))
             motivos.append((t[f"DIF_{comp}"].abs() >= TOLERANCIA, f"difiere {comp.lower()}"))
+    # Como el aprobador 2025: tambien tienen que cuadrar el terreno y la
+    # construccion (convencionales + anexos juntos: VCONST + VANEXO), no solo
+    # el total, para que una diferencia no tape a otra.
+    if "DIF_TERRENO" in t.columns:
+        cuadra &= t["DIF_TERRENO"].abs() < TOLERANCIA
+    if {"VCONST_SISTEMAS", "VANEXO_SISTEMAS"} <= set(t.columns):
+        t["DIF_CONST_Y_ANEXOS"] = ((num(t["CONSTRUCCIONES_LIQ"]) + num(t["ANEXOS_LIQ"]))
+                                   - (num(t["VCONST_SISTEMAS"]) + num(t["VANEXO_SISTEMAS"]))
+                                   ).where(t["_merge"].eq("both"))
+        cuadra &= t["DIF_CONST_Y_ANEXOS"].abs() < TOLERANCIA
+    t["ESTADO"] = np.where(cuadra & ~(falla & VALIDACIONES_BLOQUEAN), "APROBADO", "NO APROBADO")
     motivos += [(t["SIN_VALOR_MODELO"].fillna(0) > 0, "construcciones por modelo en $0"),
                 (t["SIN_VALOR_ESPECIAL"].fillna(0) > 0, "especiales en $0"),
                 (t["SIN_VALOR_SIN_TABLA"].fillna(0) > 0, "construcciones sin tabla"),
