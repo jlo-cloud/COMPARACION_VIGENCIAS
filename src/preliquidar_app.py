@@ -26,7 +26,7 @@ Tipo de corrida:
 Cada corrida queda en corridas/<AAAA-MM-DD_HHMM>_<version>/ con:
   manifiesto.json   que se uso (insumos con tamano y fecha, comunas, opciones)
   preliquidacion.log
-  salidas/          copia de lo que la corrida escribio en output/ y results/
+  salidas/          copia de lo que la corrida escribio en output/ y output/results/
 Las corridas anteriores no se borran.
 
 Con todas las comunas, la corrida actualiza output/versiones/<version>/ -lo
@@ -68,7 +68,7 @@ def raiz_por_defecto() -> Path:
 
 
 def versiones(raiz: Path) -> list:
-    carpeta = raiz / "input" / "tablas" / "input"
+    carpeta = raiz / "input" / "tablas_de valor" / "input"
     if not carpeta.is_dir():
         return []
     return sorted(p.name for p in carpeta.iterdir() if p.is_dir())
@@ -137,9 +137,9 @@ def correr(carpeta: Path) -> int:
         import traceback
         traceback.print_exc()
     finally:
-        # Copia de lo que ESTA corrida escribio en output/ y results/.
+        # Copia de lo que ESTA corrida escribio en output/ y output/results/.
         copiados = []
-        for base in ("output", "results"):
+        for base in ("output",):            # output/results/ queda adentro
             for actual, _, archivos in os.walk(raiz / base):
                 if Path(actual).name == "logs":
                     continue
@@ -397,7 +397,7 @@ def ventana():
                        f"(solo {', '.join(insumos.comunas_que_valora(v))}): las demás quedarán en 0")
                 (errores if es_liq else avisos).append(txt + ".")
         if not version.get():
-            errores.append("No hay versiones de tablas en input/tablas/input/.")
+            errores.append("No hay versiones de tablas en input/tablas_de valor/input/.")
         if modelos.get():
             cm = Path(carpeta_modelos.get())
             for v in vigs():

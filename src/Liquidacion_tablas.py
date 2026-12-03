@@ -13,10 +13,9 @@ import gc
 
 from model_liq import ejecutar_modelos
 import insumos
-from perf import crono  # ⏱️ medición de tiempos
+from control import crono, control  # tiempos y control de filas
 from consolidar_tablas import tabla_valor_vigente
 import reglas_rurales
-from control_filas import control
 from tabla_construccion import (convertir_a_cero, convertir_a_float,
                                 convertir_a_string, COMUNAS_7, COMUNAS_10,
                                 COMUNAS_5, COMUNAS_5N)
@@ -28,6 +27,56 @@ warnings.filterwarnings("ignore")
 # El DIAGNOSTICO_TABLAS_<fecha>.xlsx (resumen de VM2 en cero). Apagado: por
 # ahora solo se piden el detalle y las tablas de valor.
 EXCEL_DIAGNOSTICO = False
+
+# =====================================================================
+# REGLA INSTITUCIONAL-RESIDENCIAL (aprobada el 27/11/2026)
+# =====================================================================
+# Las construcciones con tabla institucional (T5 educativo, T6 salud, T7
+# servicios, T8 culto) y ZHF residencial se liquidan con la tabla RESIDENCIAL
+# que les toca, solo en:
+#   - las 5C nuevas (07, 14, 15, 20, 21), ZHF de tipologia 011 a 016:
+#     T1_RESIDENCIAL_10C_COND_9_<tipologia> si la condicion es 9, COND_0 si no;
+#   - lo rural, uso de la ZHF rural 11 a 16 (Residencial_tipo1 a tipo6): la
+#     columna que la entrega rural le da a la Vivienda_Hasta_3_Pisos (012) en
+#     ese mismo uso (T1_RESIDENCIAL_10C_COND_9_0<uso>).
+# TABLA_ORIGEN sigue siendo la institucional; la columna residencial queda en
+# TABLA_VALOR_RESIDENCIAL y el VM2 institucional en VM2_INSTITUCIONAL. Se
+# prende y apaga con INSTITUCIONAL_COMO_RESIDENCIAL dentro de
+# tablas_liquidacion(). Antes fue un ejercicio aparte (ver historico/).
+TABLAS_INSTITUCIONALES = ['T5_INSTITUCIONAL_ED', 'T6_INSTITUCIONAL_SA',
+                          'T7_INSTITUCIONAL_SER', 'T8_INSTITUCIONAL_IG']
+TIPOLOGIAS_RESIDENCIALES = ['011', '012', '013', '014', '015', '016']
+USOS_ZHF_RESIDENCIAL_RURAL = ['11', '12', '13', '14', '15', '16']
+DESTINO_RESIDENCIAL_RURAL = '012'     # Vivienda_Hasta_3_Pisos
+
+
+def institucional_en_zona_residencial(df):
+    """T5 a T8 con ZHF residencial: urbana tipologia 011-016, rural uso 11-16.
+    El corte por comuna (5C nuevas o rural) lo hace quien llama."""
+    rural = pd.to_numeric(df['COMUNA'], errors='coerce') > 22
+    inst = df['TABLA_ORIGEN'].astype(str).isin(TABLAS_INSTITUCIONALES)
+    urb = ~rural & df['TIPOLOGIA_ZHF'].astype(str).isin(TIPOLOGIAS_RESIDENCIALES)
+    rur = rural & reglas_rurales.uso_zhf(df['ZHF'].astype(str)).isin(USOS_ZHF_RESIDENCIAL_RURAL)
+    return inst & (urb | rur)
+
+
+def columna_residencial_institucional(df, reglas):
+    """La columna residencial de cada fila: 7C en las 7 comunas; en las 10,
+    COND_9 si la condicion es 9 y COND_0 si no. En lo rural, la columna que la
+    entrega (reglas: reglas_rurales.cargar_reglas()) le da a la vivienda 012."""
+    com = df['COMUNA'].astype(str).str.strip().str.zfill(2)
+    tip = df['TIPOLOGIA_ZHF'].astype(str).str.strip()
+    cond9 = pd.to_numeric(df['CONDICION'], errors='coerce').fillna(0).astype(int) == 9
+    grupo = np.where(com.isin(COMUNAS_7), '7C', np.where(cond9, '10C_COND_9', '10C_COND_0'))
+    col = pd.Series('T1_RESIDENCIAL_' + pd.Series(grupo, index=df.index) + '_' + tip,
+                    index=df.index)
+    rural = pd.to_numeric(com, errors='coerce') > 22
+    if rural.any():
+        viv = reglas[(reglas['DESTINOCONS'] == DESTINO_RESIDENCIAL_RURAL)
+                     & (reglas['ESTADO'] == reglas_rurales.TABLA)].set_index('USO_ZHF')['COLUMNA']
+        col[rural] = reglas_rurales.uso_zhf(df.loc[rural, 'ZHF'].astype(str)).map(viv).to_numpy()
+    return col
+
 
 ### Cargar archivos
 # 1. Tabla df_const
@@ -56,7 +105,7 @@ def tablas_liquidacion(df_const):
     LIQUIDAR_PARQUEADEROS = True
 
     # Lo rural (comunas 51 a 65) se liquida con la entrega de
-    # input/tablas/input/rural/: para cada uso LADM y uso de la ZHF rural dice
+    # input/tablas_de valor/input/rural/: para cada uso LADM y uso de la ZHF rural dice
     # que columna de las tablas urbanas aplica (ver reglas_rurales.py). Anexos
     # y parqueaderos van con la misma regla de lo urbano. Con False lo rural
     # queda en 0, como estaba antes de la entrega.
@@ -65,7 +114,8 @@ def tablas_liquidacion(df_const):
     # Institucionales (T5 a T8) en ZHF residencial con la TABLA RESIDENCIAL que
     # les tocaria. Aprobado el 27/11/2026 solo para las 5C nuevas (07, 14, 15,
     # 20, 21) y para todo lo rural (uso de la ZHF rural 11 a 16). La regla y la
-    # columna que le toca a cada una salen de ejercicio_institucional.py.
+    # columna que le toca a cada una estan arriba, en REGLA
+    # INSTITUCIONAL-RESIDENCIAL.
     # TABLA_ORIGEN sigue siendo la institucional; la columna residencial queda
     # en TABLA_VALOR_RESIDENCIAL y el VM2 institucional en VM2_INSTITUCIONAL.
     INSTITUCIONAL_COMO_RESIDENCIAL = True
@@ -906,12 +956,12 @@ def tablas_liquidacion(df_const):
     # (comunas_7 y comunas_10 se definen arriba, junto a las condiciones de tabla:
     #  son las mismas listas y no deben quedar dos versiones que se desincronicen)
     # El consolidado mas reciente que dejo consolidar_tablas.py en
-    # input/tablas/output/. Sin nombre con fecha escrito a mano: se corre el
+    # input/tablas_de valor/output/. Sin nombre con fecha escrito a mano: se corre el
     # consolidador y la liquidacion toma el nuevo sola.
     ruta_tabla = tabla_valor_vigente()
     if ruta_tabla is None:
         raise FileNotFoundError(
-            "No hay Tablas_Valor_Consolidado_*.xlsx en input/tablas/output/. "
+            "No hay Tablas_Valor_Consolidado_*.xlsx en input/tablas_de valor/output/. "
             "Corra primero: python src/consolidar_tablas.py")
     ruta = str(ruta_tabla)
     print(f"Tablas de valor: {ruta_tabla.name}")
@@ -1527,15 +1577,16 @@ def tablas_liquidacion(df_const):
     df_const['VM2_INSTITUCIONAL'] = np.nan
     df_const['TABLA_VALOR_RESIDENCIAL'] = ''
     if INSTITUCIONAL_COMO_RESIDENCIAL:
-        import ejercicio_institucional as ej_inst
         com = df_const['COMUNA'].astype(str).str.strip().str.zfill(2)
-        m_ir = ej_inst.en_ejercicio(df_const.assign(COMUNA=com)) & (
+        m_ir = institucional_en_zona_residencial(df_const.assign(COMUNA=com)) & (
             com.isin(COMUNAS_INST_RESIDENCIAL) | (pd.to_numeric(com, errors='coerce') > 22))
         if m_ir.any():
-            d_ir = df_const.loc[m_ir]
-            col_ir = ej_inst.columna_residencial(com[m_ir], d_ir['CONDICION'],
-                                                 d_ir['TIPOLOGIA_ZHF'], d_ir['ZHF'])
-            vm2_ir = pd.to_numeric(ej_inst.vm2_residencial(d_ir['PUNTCONS'], col_ir), errors='coerce')
+            d_ir = df_const.loc[m_ir].assign(COMUNA=com[m_ir])
+            reglas_ir = REGLAS_RURALES if LIQUIDAR_RURAL else reglas_rurales.cargar_reglas()
+            col_ir = columna_residencial_institucional(d_ir, reglas_ir)
+            # El VM2 de esa columna en la fila de su puntaje, como lo rural
+            vm2_ir = reglas_rurales.valorar(d_ir.assign(TABLA_RURAL=col_ir.fillna('')),
+                                            reglas_rurales.leer_convencionales(ruta))
             ok = (vm2_ir > 0).to_numpy()
             idx = d_ir.index[ok]
             df_const.loc[idx, 'VM2_INSTITUCIONAL'] = df_const.loc[idx, 'VM2_FINAL_V3']
@@ -1880,7 +1931,7 @@ def tablas_liquidacion(df_const):
 
     # --- Salida a disco -----------------------------------------------------
     # Los resumenes van a Excel (son chicos).
-    carpeta_diag = './results/LIQUIDACION_TABLAS'
+    carpeta_diag = './output/results/LIQUIDACION_CONSTRUCCIONES'
     os.makedirs(carpeta_diag, exist_ok=True)
     fecha_diag = datetime.now().strftime('%Y%m%d')
 

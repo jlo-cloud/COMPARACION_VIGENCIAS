@@ -291,7 +291,7 @@ def detalle_excel(t=None, base=None, ruta=None):
         t = pd.read_parquet(RUTA_SALIDA)
     if base is None:
         base = pd.read_parquet(RUTA_BASE)
-    ruta = ruta or os.path.join(RAIZ, "results", "DETALLE_VIGENCIAS.xlsx")
+    ruta = ruta or os.path.join(RAIZ, "output", "results", "DETALLE_VIGENCIAS.xlsx")
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     _exigir_escribible(ruta)
 

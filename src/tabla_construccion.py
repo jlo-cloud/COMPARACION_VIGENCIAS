@@ -11,8 +11,9 @@ from datetime import datetime
 from Homologacion import aplicar_homologacion, cruce_uso_ladm, homologar_rural
 from pre_inconsistencias import generar_reporte_inconsistencias
 from uso_principal import uso_principal_const
-from control_filas import control, acunar_llave
-from procesamiento_cambios import procesar_cambios
+from control import control, acunar_llave
+from procesamiento_cambios import (procesar_cambios, procesar_cambios_reconocimiento,
+                                   COLUMNAS_RECONOCIMIENTO, POR_CODIGO)
 
 
 # =====================================================================
@@ -50,6 +51,12 @@ COMUNAS_EXCLUIDAS = [] if INCLUIR_COMUNAS_FALTANTES else list(COMUNAS_FALTANTES)
 # Cambios fisicos (caracteristicas_unidad): apagado hasta que se apruebe
 # usarlos. El archivo del 03/11/2026 trae areas con el decimal perdido.
 APLICAR_CAMBIOS_FISICOS = False
+
+# Cambios de Reconocimiento (uso, puntaje, area, pisos, ano de construcciones
+# que ya estan en la base). Prendido: si no hay archivo, no hace nada. Se
+# reconoce por el nombre (cambios_uso_puntaje o reconocimiento) en la carpeta
+# de insumos; puede ser .xlsx, .parquet, .txt o .csv.
+APLICAR_CAMBIOS_RECONOCIMIENTO = True
 
 # Grupos con que se leen las tablas de valor (los usa Liquidacion_tablas.py).
 COMUNAS_7 = ['02', '03', '04', '08', '17', '19', '22']
@@ -362,8 +369,8 @@ def aplicar_cambios_fisicos(df_const, df_predio, cambios):
         "DESTINOCONS": cambios["DESTINOCONS"].to_numpy(),
         "DESTANEX": cambios["DESTANEX"].to_numpy(),
         # Ya es LADM: el "original" es el mismo codigo.
-        "DESTINOCONS_2025": cambios["DESTINOCONS"].to_numpy(),
-        "DESTANEX_2025": cambios["DESTANEX"].to_numpy(),
+        "DESTINOCONS_2026": cambios["DESTINOCONS"].to_numpy(),
+        "DESTANEX_2026": cambios["DESTANEX"].to_numpy(),
         "USO_LADM": cambios["USO_LADM"].to_numpy(),
         "PUNTCONS": cambios["PUNTCONS"].to_numpy(),
         "TIPOANEXO": cambios["TIPOANEXO"].to_numpy(),
@@ -406,11 +413,169 @@ def aplicar_cambios_fisicos(df_const, df_predio, cambios):
     return df_const, dp
 
 
+def leer_cambios_reconocimiento(base_path=None):
+    """El archivo de cambios de Reconocimiento ya procesado, o None si no hay.
+    Toma el mas reciente (por nombre) de la carpeta de insumos; con la
+    ventana, el que se haya elegido alli."""
+    if not APLICAR_CAMBIOS_RECONOCIMIENTO:
+        print("ℹ️ Cambios de reconocimiento apagados (APLICAR_CAMBIOS_RECONOCIMIENTO = False)")
+        return None
+    if insumos.manifiesto():
+        ruta = insumos.ruta("cambios_reconocimiento")
+        candidatos = [ruta] if ruta else []
+    else:
+        base = Path(base_path) if base_path else (
+            Path(os.environ.get("PRELIQ_RAIZ") or Path(__file__).resolve().parent.parent)
+            / "input" / "export_liq")
+        candidatos = sorted(
+            (f for f in glob.glob(str(base / "*"))
+             if insumos.es_cambios_reconocimiento(os.path.basename(f))
+             and not os.path.basename(f).startswith("~$")),
+            key=lambda f: os.path.basename(f), reverse=True)
+    if not candidatos:
+        print("ℹ️ Sin archivo de cambios de reconocimiento (cambios_uso_puntaje): "
+              "la base se usa tal cual")
+        return None
+    print(f"✅ cambios de reconocimiento: {os.path.basename(candidatos[0])}")
+    ruta = candidatos[0]
+    crudo = (pd.read_excel(ruta) if str(ruta).lower().endswith((".xlsx", ".xls"))
+             else leer_archivo(ruta))
+    return procesar_cambios_reconocimiento(crudo)
+
+
+def aplicar_cambios_reconocimiento(df_const, df_predio, cambios):
+    """
+    Corrige uso, puntaje, area, pisos y ano de las construcciones que trae el
+    archivo de Reconocimiento. Es el R de la liquidacion 2025:
+
+      - Cada fila del archivo se cruza con la base por ID_PREDIO + area
+        redondeada a entero (en la base, el area de la construccion: ACONCONS,
+        o ACONANEX si es anexo).
+      - En las que cruzan, cada columna toma el valor del archivo si viene; si
+        viene vacia, se queda la de la base. El valor de la vigencia
+        (VALORCONS) se conserva: es la misma construccion, solo corregida.
+      - Las demas construcciones del predio no se tocan.
+
+    Ademas de lo que hacia el R:
+      - Si el uso nuevo cambia de convencional (001-076) a anexo (077-120) o
+        al reves, se pasan DESTINOCONS/DESTANEX y el area a su columna.
+      - Si dos filas del archivo dan la misma llave se usa la primera, y lo
+        que no cruza se reporta (el R lo perdia sin avisar).
+      - Los anexos se cruzan por su area (ACONANEX).
+      - Las filas con RETIRAR = SI quitan esa construccion de la base.
+      - Se recalculan ARECPRED y ACONANEXT de los predios tocados.
+    CAMBIO_RECONOCIMIENTO = 1 marca las filas corregidas. Deja el reporte en
+    output/cambios/CAMBIOS_RECONOCIMIENTO_<fecha>.xlsx.
+    """
+    df_const = df_const.copy()
+    df_const["CAMBIO_RECONOCIMIENTO"] = 0
+    if cambios is None or cambios.empty:
+        return df_const, df_predio
+    # Las columnas que se van a escribir, en numero (a veces llegan como texto).
+    for col in ["DESTINOCONS", "DESTANEX", "ACONANEX"] + COLUMNAS_RECONOCIMIENTO:
+        if not pd.api.types.is_numeric_dtype(df_const[col]):
+            df_const[col] = pd.to_numeric(df_const[col], errors="coerce").fillna(0)
+
+    aconcons = pd.to_numeric(df_const["ACONCONS"], errors="coerce").fillna(0)
+    aconanex = pd.to_numeric(df_const["ACONANEX"], errors="coerce").fillna(0)
+    area = pd.Series(np.where(aconcons > 0, aconcons, aconanex), index=df_const.index)
+    llave = (df_const["ID_PREDIO"].astype(str) + "_"
+             + area.round(0).astype("Int64").astype(str))
+
+    repetidas = cambios[cambios.duplicated("LLAVE_RECONOCIMIENTO", keep="first")]
+    cambios = cambios.drop_duplicates("LLAVE_RECONOCIMIENTO", keep="first")
+    por_llave = cambios.set_index("LLAVE_RECONOCIMIENTO")
+    cruza_todo = llave.isin(por_llave.index)
+    # RETIRAR = SI: la construccion se quita de la base.
+    retirar = cruza_todo & llave.map(por_llave["RETIRAR"]).fillna(False).astype(bool)
+    retiradas = df_const[retirar].copy()
+    cruza = cruza_todo & ~retirar
+    idx = df_const.index[cruza]
+    c = por_llave.loc[llave[cruza].to_numpy()].set_axis(idx)
+
+    antes = df_const.loc[idx, ["ID_PREDIO", "USO_LADM", "DESTINOCONS", "DESTANEX"]
+                         + COLUMNAS_RECONOCIMIENTO + ["ACONANEX"]].copy()
+
+    # Uso: solo donde se reconocio. Codigo 001-076 convencional, 077-120 anexo.
+    cod = c["COD_USO"]
+    con_uso = cod.notna() & (cod > 0)
+    iu = cod.index[con_uso]
+    nuevo = cod[con_uso].astype(int)
+    df_const.loc[iu, "USO_LADM"] = nuevo.map(POR_CODIGO).to_numpy()
+    df_const.loc[iu, "DESTINOCONS"] = np.where(nuevo <= 76, nuevo, 0)
+    df_const.loc[iu, "DESTANEX"] = np.where(nuevo > 76, nuevo, 0)
+
+    for col in ("PUNTCONS", "TPISCONS", "ANOCONST"):
+        v = c[col]
+        df_const.loc[v.index[v.notna()], col] = v[v.notna()].to_numpy()
+
+    # Area: a la columna que corresponda al tipo (ya con el uso nuevo).
+    es_anexo = pd.to_numeric(df_const.loc[idx, "DESTANEX"], errors="coerce").fillna(0) > 0
+    area_nueva = c["ACONCONS"].where(c["ACONCONS"].notna(), area.loc[idx])
+    df_const.loc[idx, "ACONANEX"] = np.where(es_anexo, area_nueva, 0.0)
+    df_const.loc[idx, "ACONCONS"] = np.where(es_anexo, 0.0, area_nueva)
+    df_const.loc[idx, "CAMBIO_RECONOCIMIENTO"] = 1
+
+    # Lo que no cruzo: el predio no esta en la base, o esta pero ninguna
+    # construccion tiene esa area.
+    en_base = set(df_const["ID_PREDIO"].astype(str))
+    sin_cruce = cambios[~cambios["LLAVE_RECONOCIMIENTO"].isin(set(llave[cruza_todo]))].copy()
+    sin_cruce["MOTIVO"] = np.where(sin_cruce["ID_PREDIO"].isin(en_base),
+                                   "El predio esta, pero ninguna construccion tiene esa area",
+                                   "El predio no esta en la base de la corrida")
+    print(f"🔧 Cambios de reconocimiento: {len(idx):,} construcciones corregidas en "
+          f"{df_const.loc[idx, 'ID_PREDIO'].nunique():,} predios | "
+          f"{len(retiradas):,} retiradas | "
+          f"{len(sin_cruce):,} filas del archivo sin cruce | "
+          f"{len(repetidas):,} llaves repetidas en el archivo")
+
+    df_const = df_const[~retirar]
+
+    # Areas del predio con lo que quedo.
+    tocados = (set(df_const.loc[idx, "ID_PREDIO"].astype(str))
+               | set(retiradas["ID_PREDIO"].astype(str)))
+    dp = df_predio.copy()
+    if tocados:
+        sub = df_const[df_const["ID_PREDIO"].astype(str).isin(tocados)]
+        sumas = (sub.groupby(sub["ID_PREDIO"].astype(str))[["ACONCONS", "ACONANEX"]].sum()
+                 .reindex(sorted(tocados), fill_value=0.0))
+        llave_p = dp["ID_PREDIO"].astype(str)
+        con = llave_p.isin(sumas.index)
+        dp.loc[con, "ARECPRED"] = llave_p[con].map(sumas["ACONCONS"]).to_numpy()
+        dp.loc[con, "ACONANEXT"] = llave_p[con].map(sumas["ACONANEX"]).to_numpy()
+
+    # Reporte: antes y despues de cada fila corregida, y lo que no cruzo.
+    try:
+        despues = df_const.loc[idx, antes.columns.drop("ID_PREDIO")]
+        aplicados = pd.concat([antes.add_suffix("_ANTES").rename(
+                                   columns={"ID_PREDIO_ANTES": "ID_PREDIO"}),
+                               despues.add_suffix("_DESPUES")], axis=1)
+        if "LLAVE_CONST" in df_const.columns:
+            aplicados.insert(1, "LLAVE_CONST", df_const.loc[idx, "LLAVE_CONST"])
+        carpeta = Path(__file__).resolve().parent.parent / "output" / "cambios"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        salida = carpeta / f"CAMBIOS_RECONOCIMIENTO_{datetime.now():%Y%m%d}.xlsx"
+        with pd.ExcelWriter(salida) as xl:
+            aplicados.to_excel(xl, sheet_name="APLICADOS", index=False)
+            retiradas.to_excel(xl, sheet_name="RETIRADAS", index=False)
+            sin_cruce.drop(columns=["LLAVE_RECONOCIMIENTO"]).to_excel(
+                xl, sheet_name="SIN_CRUCE", index=False)
+            repetidas.drop(columns=["LLAVE_RECONOCIMIENTO"]).to_excel(
+                xl, sheet_name="LLAVES_REPETIDAS", index=False)
+        print(f"   Reporte: {salida}")
+    except Exception as e:                       # el reporte no frena la corrida
+        print(f"   ⚠️ No se pudo escribir el reporte de cambios de reconocimiento: {e}")
+
+    control.marca("cambios reconocimiento", df_const,
+                  baja_ok="construcciones con RETIRAR = SI en el archivo de reconocimiento")
+    return df_const, dp
+
+
 def renombrar_destinos(d):
     """
     Renombra el destino crudo a las columnas que espera Homologacion.
 
-    DESTINOCONS -> DESTINOCONS_2025 y DESTANEX -> DESTANEX_2025. Las entregas
+    DESTINOCONS -> DESTINOCONS_2026 y DESTANEX -> DESTANEX_2026. Las entregas
     llegan CRUDAS, sin homologar, porque la homologacion la hace
     Homologacion.py; USO_LADM tampoco viene, lo pone ese modulo al cruzar con
     su tabla de nombres.
@@ -418,8 +583,70 @@ def renombrar_destinos(d):
     Existe como funcion y no como tres renames sueltos porque el reparto la
     llama tres veces: urbano_24, urbano_25 y rural.
     """
-    return d.rename(columns={"DESTINOCONS": "DESTINOCONS_2025",
-                             "DESTANEX": "DESTANEX_2025"})
+    return d.rename(columns={"DESTINOCONS": "DESTINOCONS_2026",
+                             "DESTANEX": "DESTANEX_2026"})
+
+
+# Las homologadas para consulta, con la MISMA estructura de las que hay en
+# TRABAJO/HOMOLOGACION/consulta (construccion_<tipo>_homologado_<fecha>):
+# un archivo por export de origen (la convencional trae tambien las que la
+# homologacion paso a anexo), el destino del export en _2025 como alla, y
+# ORIGEN = ACTUALIZADO (comunas ya en LADM), NO_ACTUALIZADO o RURAL.
+CARPETA_HOMOLOGADAS = './output/results/CONSTRUCCIONES_HOMOLOGADAS'
+COLUMNAS_HOMOLOGADAS = {
+    'convencional': ['ID_PREDIO', 'NUMERO_PREDIAL', 'NUMERO_PREDIAL_NACIONAL', 'ID_CONSTRUCCION',
+                     'DESTINOCONS_2025', 'CONCONS', 'ACONCONS', 'PUNTCONS', 'VALORCONS', 'TPISCONS',
+                     'ANOCONST', 'ESPECIAL', 'VALOR_M2', 'VIGENCIA_INICIAL', 'INTEGRAL', 'COMUNA',
+                     'CONDICION', 'TIPO_CONSTRUCCION', 'CONSANEX', 'DESTANEX_2025', 'TIPOANEXO',
+                     'ACONANEX', 'DESTINOCONS', 'DESTANEX', 'USO_LADM', 'ORIGEN'],
+    'no_convencional': ['ID_PREDIO', 'DESTINOCONS_2025', 'CONCONS', 'ACONCONS', 'PUNTCONS',
+                        'TPISCONS', 'ANOCONST', 'COMUNA', 'CONDICION', 'TIPO_CONSTRUCCION',
+                        'CONSANEX', 'DESTANEX_2025', 'TIPOANEXO', 'ACONANEX', 'VALOANEX',
+                        'DESTINOCONS', 'DESTANEX', 'USO_LADM', 'ORIGEN'],
+}
+_ENTEROS_HOMOLOGADAS = ['DESTINOCONS_2025', 'CONCONS', 'PUNTCONS', 'TPISCONS', 'ANOCONST',
+                        'CONDICION', 'CONSANEX', 'DESTANEX_2025', 'TIPOANEXO', 'DESTINOCONS',
+                        'DESTANEX']
+_TEXTO_HOMOLOGADAS = ['ID_PREDIO', 'NUMERO_PREDIAL', 'NUMERO_PREDIAL_NACIONAL', 'ID_CONSTRUCCION',
+                      'VALORCONS', 'ESPECIAL', 'VALOR_M2', 'VIGENCIA_INICIAL', 'INTEGRAL', 'COMUNA',
+                      'TIPO_CONSTRUCCION', 'VALOANEX', 'USO_LADM', 'ORIGEN']
+
+
+def exportar_homologadas(d, fecha=None):
+    """Escribe construccion_convencional_homologado_<fecha>.parquet y
+    construccion_no_convencional_homologado_<fecha>.parquet (antes de
+    pre-inconsistencias: estan todas)."""
+    from datetime import datetime
+    fecha = fecha or datetime.now().strftime('%Y%m%d')
+    os.makedirs(CARPETA_HOMOLOGADAS, exist_ok=True)
+    h = pd.DataFrame(index=d.index)
+    h['ID_PREDIO'] = d['ID_PREDIO']
+    h['NUMERO_PREDIAL'] = d['NUMERO_PREDIAL_x'] if 'NUMERO_PREDIAL_x' in d else d.get('NUMERO_PREDIAL')
+    for c in ('NUMERO_PREDIAL_NACIONAL', 'ID_CONSTRUCCION', 'CONCONS', 'ACONCONS', 'PUNTCONS',
+              'VALORCONS', 'TPISCONS', 'ANOCONST', 'ESPECIAL', 'VALOR_M2', 'VIGENCIA_INICIAL',
+              'INTEGRAL', 'CONSANEX', 'TIPOANEXO', 'ACONANEX', 'VALOANEX', 'DESTINOCONS',
+              'DESTANEX', 'USO_LADM', 'CONDICION'):
+        h[c] = d[c] if c in d.columns else pd.NA
+    h['DESTINOCONS_2025'] = d['DESTINOCONS_2026']
+    h['DESTANEX_2025'] = d['DESTANEX_2026']
+    comuna = d['COMUNA'].astype(str).str.strip().str.zfill(2)
+    h['COMUNA'] = comuna
+    actualizadas = sorted(set(COMUNAS_7) | {'01', '03', '09', '10', '11', '12', '22'})
+    h['ORIGEN'] = np.select([pd.to_numeric(comuna, errors='coerce') > 22, comuna.isin(actualizadas)],
+                            ['RURAL', 'ACTUALIZADO'], default='NO_ACTUALIZADO')
+    # El archivo de donde vino: la llave empieza por C (convencional) o A (anexo).
+    de_conv = d['LLAVE_CONST'].astype(str).str.startswith('C')
+    h['TIPO_CONSTRUCCION'] = np.where(de_conv, 'CONVENCIONAL', 'NO_CONVENCIONAL')
+    for c in _ENTEROS_HOMOLOGADAS:
+        h[c] = pd.to_numeric(h[c], errors='coerce').fillna(0).astype('int64')
+    for c in ('ACONCONS', 'ACONANEX'):
+        h[c] = pd.to_numeric(h[c], errors='coerce').fillna(0).astype('float64')
+    for c in _TEXTO_HOMOLOGADAS:
+        h[c] = h[c].astype('string')
+    for tipo, filas in (('convencional', de_conv), ('no_convencional', ~de_conv)):
+        ruta = f'{CARPETA_HOMOLOGADAS}/construccion_{tipo}_homologado_{fecha}.parquet'
+        h.loc[filas, COLUMNAS_HOMOLOGADAS[tipo]].to_parquet(ruta, index=False)
+        print(f"✅ Homologadas ({tipo}): {int(filas.sum()):,} -> {ruta}")
 
 
 def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
@@ -706,7 +933,7 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
     urbano_24 = renombrar_destinos(urbano_24)
     urbano_25 = renombrar_destinos(urbano_25)
     
-    cols = ['DESTANEX_2025', 'DESTINOCONS_2025']
+    cols = ['DESTANEX_2026', 'DESTINOCONS_2026']
 
     for df in [urbano_24, urbano_25]:
         df[cols] = (
@@ -716,10 +943,10 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
         )
     
     # Convertir a numérico
-    urbano_24['DESTINOCONS_2025'] = pd.to_numeric(urbano_24['DESTINOCONS_2025'], errors='coerce')
-    urbano_24['DESTANEX_2025'] = pd.to_numeric(urbano_24['DESTANEX_2025'], errors='coerce')
-    urbano_25['DESTINOCONS_2025'] = pd.to_numeric(urbano_25['DESTINOCONS_2025'], errors='coerce')
-    urbano_25['DESTANEX_2025'] = pd.to_numeric(urbano_25['DESTANEX_2025'], errors='coerce')
+    urbano_24['DESTINOCONS_2026'] = pd.to_numeric(urbano_24['DESTINOCONS_2026'], errors='coerce')
+    urbano_24['DESTANEX_2026'] = pd.to_numeric(urbano_24['DESTANEX_2026'], errors='coerce')
+    urbano_25['DESTINOCONS_2026'] = pd.to_numeric(urbano_25['DESTINOCONS_2026'], errors='coerce')
+    urbano_25['DESTANEX_2026'] = pd.to_numeric(urbano_25['DESTANEX_2026'], errors='coerce')
 
     # ============================================================
     # PREPARAR COLUMNAS PARA HOMOLOGACIÓN
@@ -734,10 +961,10 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
 
 
     # Convertir a numérico
-    urbano_24['DESTINOCONS_2025'] = pd.to_numeric(urbano_24['DESTINOCONS_2025'], errors='coerce')
-    urbano_24['DESTANEX_2025'] = pd.to_numeric(urbano_24['DESTANEX_2025'], errors='coerce')
-    urbano_25['DESTINOCONS_2025'] = pd.to_numeric(urbano_25['DESTINOCONS_2025'], errors='coerce')
-    urbano_25['DESTANEX_2025'] = pd.to_numeric(urbano_25['DESTANEX_2025'], errors='coerce')
+    urbano_24['DESTINOCONS_2026'] = pd.to_numeric(urbano_24['DESTINOCONS_2026'], errors='coerce')
+    urbano_24['DESTANEX_2026'] = pd.to_numeric(urbano_24['DESTANEX_2026'], errors='coerce')
+    urbano_25['DESTINOCONS_2026'] = pd.to_numeric(urbano_25['DESTINOCONS_2026'], errors='coerce')
+    urbano_25['DESTANEX_2026'] = pd.to_numeric(urbano_25['DESTANEX_2026'], errors='coerce')
     
 
     # ============================================================
@@ -764,8 +991,8 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
     if len(rural) > 0:
         # Preparar columnas rural igual que urbano
         rural = renombrar_destinos(rural)
-        rural['DESTINOCONS_2025'] = pd.to_numeric(rural['DESTINOCONS_2025'], errors='coerce')
-        rural['DESTANEX_2025'] = pd.to_numeric(rural['DESTANEX_2025'], errors='coerce')
+        rural['DESTINOCONS_2026'] = pd.to_numeric(rural['DESTINOCONS_2026'], errors='coerce')
+        rural['DESTANEX_2026'] = pd.to_numeric(rural['DESTANEX_2026'], errors='coerce')
         rural['CONDICION'] = rural['NUMERO_PREDIAL_NACIONAL'].str[21:22].astype(str)
             
 
@@ -836,6 +1063,11 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
         1, 0
     ).astype(int)
 
+    # Cambios de Reconocimiento: corrigen uso, puntaje y area de construcciones
+    # que ya estan (despues de Cartografia, que reemplaza predios enteros).
+    df_const, df_predio_usop = aplicar_cambios_reconocimiento(
+        df_const, df_predio_usop, leer_cambios_reconocimiento())
+
     df_const['AREA_CONST'] = np.where(df_const['ACONCONS']==0, df_const['ACONANEX'], df_const['ACONCONS'])
 
 
@@ -896,9 +1128,14 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
 
     print(f'✅construcciones convencionales {df_conv_ord.shape}')
 
+    # Desempate: CONCONS y, si tambien se repite (212 veces dentro del
+    # predio), la fila del insumo (LLAVE_CONST, unica). mergesort es estable:
+    # con el mismo insumo cada construccion recibe siempre el mismo
+    # consecutivo. Sin esto, 934 construcciones empatadas en destino, area y
+    # puntaje quedaban en el orden que decidiera quicksort.
     df_conv_ord = df_conv_ord.sort_values(
-        ['DESTINOCONS', 'AREA_CONST', 'PUNTCONS'],
-        ascending=[True, False, False]
+        ['DESTINOCONS', 'AREA_CONST', 'PUNTCONS', 'CONCONS', 'LLAVE_CONST'],
+        ascending=[True, False, False, True, True], kind='mergesort'
     )
 
     df_conv_ord['CONSECUTIVO'] = df_conv_ord.groupby('ID_PREDIO').cumcount() + 1
@@ -908,9 +1145,11 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
     df_noconv_ord = df_const_predio[df_const_predio['DESTINOCONS'] == 0].copy()
     print(f'✅construcciones  NO convencionales {df_noconv_ord.shape}')
 
+    # Mismo desempate: CONSANEX (vacio en 704, repetido 53 veces) y la fila
+    # del insumo.
     df_noconv_ord = df_noconv_ord.sort_values(
-        ['DESTANEX', 'AREA_CONST', 'TIPOANEXO'],
-        ascending=[True, False, False]
+        ['DESTANEX', 'AREA_CONST', 'TIPOANEXO', 'CONSANEX', 'LLAVE_CONST'],
+        ascending=[True, False, False, True, True], kind='mergesort'
     )
 
     df_noconv_ord['CONSECUTIVO'] = df_noconv_ord.groupby('ID_PREDIO').cumcount() + 1
@@ -945,6 +1184,7 @@ def cruces_const_predio(df_predio, df_conv, df_noconv, df_cambios=None):
    
     control.marca("llave CONSTRUCCION_ID", df_const_predio)
     df_const_predio.to_parquet(insumos.base_construcciones("./output/todas_las_construcciones.parquet"))
+    exportar_homologadas(df_const_predio)
     del df_predio_usop, df_const, df_conv, df_noconv
     gc.collect()
 

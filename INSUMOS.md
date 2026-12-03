@@ -35,7 +35,7 @@ reconoce cada archivo por su nombre.
 | `ZHG_2024_2025.parquet` | 2,8 MB | Valor del suelo de los modelos (vigencias 2025 y 2026) |
 | `modelo_uso28.txt` | 0,1 MB | Apoyo del modelo de uso 028 |
 
-### `input/tablas/`
+### `input/tablas_de valor/`
 
 | Carpeta o archivo | Para qué |
 |---|---|

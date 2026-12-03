@@ -23,7 +23,6 @@ MOTIVOS_QUE_DESCUENTAN = {
     'USO_LADM inconsistente',
     'Sin puntaje',
     'Sin área',
-    'Sin estrato',
 }
 
 
@@ -46,10 +45,8 @@ NOMBRE_MOTIVO = {
     'PREDIO': 'CONSTRUCCIÓN SIN PREDIO',
     'HOMOLOGACION': 'SIN HOMOLOGACIÓN',
     'CONSISTENCIA_USO': 'USO INCONSISTENTE',
-    'PUNTAJE': 'SIN PUNTAJE',
+    'PUNTAJE': 'PUNTAJE INCONSISTENTE',
     'AREA_CONSTRUIDA': 'SIN ÁREA',
-    'SIN_ESTRATO': 'SIN ESTRATO',
-    'ANEXO_TIPO_SIN_TABLA': 'ANEXO CON TIPO SIN TABLA',
     'SIN_ZHF': 'SIN ZHF',
     'SIN_LONGITUD': 'SIN LONGITUD',
     'SIN_LATITUD': 'SIN LATITUD',
@@ -63,13 +60,13 @@ DICCIONARIO = {
     'COMUNA': 'Comuna del predio (posiciones 10-11 del numero predial); 01-22 urbano, 51 en adelante rural',
     'ZONA': 'URBANO (comunas 01-22) o RURAL (corregimientos 51 en adelante)',
     'ID_CONSTRUCCION': 'Identificador de la construccion en la base catastral (solo convencionales; los anexos no lo traen)',
-    'DESTINOCONS_2025': 'Destino de la construccion convencional tal como viene en el export',
+    'DESTINOCONS_2026': 'Destino de la construccion convencional tal como viene en el export',
     'CONCONS': 'Numero de la construccion convencional dentro del predio, segun el export',
     'ACONCONS': 'Area construida de la construccion convencional (m2)',
     'PUNTCONS': 'Puntaje de la construccion convencional (1 a 100)',
     'TPISCONS': 'Numero de pisos de la construccion',
     'ANOCONST': 'Ano de construccion',
-    'DESTANEX_2025': 'Destino del anexo tal como viene en el export',
+    'DESTANEX_2026': 'Destino del anexo tal como viene en el export',
     'TIPOANEXO': 'Tipo (calificacion) del anexo: 10, 20, ... 90',
     'ACONANEX': 'Area construida del anexo (m2)',
     'CONDICION_x': 'Condicion de propiedad (posicion 22 del numero predial), p. ej. 0 no PH, 5 mejora en predio ajeno, 8 condominio, 9 propiedad horizontal',
@@ -77,6 +74,7 @@ DICCIONARIO = {
     'DESTINOCONS': 'Codigo LADM del uso despues de la homologacion (001-076 convencional; 0 si es anexo)',
     'USO_LADM': 'Nombre del uso LADM despues de la homologacion; vacio si no homologa',
     'CAMBIO_FISICO': '1 si la construccion viene del archivo de cambios fisicos (hoy apagado: siempre 0)',
+    'CAMBIO_RECONOCIMIENTO': '1 si Reconocimiento le corrigio uso, puntaje, area, pisos o ano (archivo cambios_uso_puntaje)',
     'DIREPRED': 'Direccion del predio',
     'ESTRPRED': 'Estrato del predio',
     'ZHF': 'Zona homogenea fisica del predio (codigo completo)',
@@ -125,7 +123,7 @@ def generar_reporte_inconsistencias(
     validar_zhf=VALIDAR_ZHF,
     validar_uso_ladm=True,
     validar_construcciones=True,
-    output_path='./output/Pre_inconsistencias/',
+    output_path='./output/results/INCONSISTENCIAS/PRE/',
     sin_predio=None,
 ):
 
@@ -216,10 +214,14 @@ def generar_reporte_inconsistencias(
     # ------------------------------------------------------------------
     if validar_coordenadas:
 
-        sin_long = df[
-            df['LONGITUDE'].isna() &
-            df['DESTINOCONS'].fillna(0).astype(int).isin([1, 28, 34])
-        ].copy()
+        # tabla_construccion pasa la coordenada vacia a 0 (convertir_a_cero):
+        # aqui 0 y vacio son lo mismo, "sin coordenada". Con solo isna() el
+        # reporte salia siempre en 0 aunque el export trajera miles vacias.
+        def _falta(col):
+            v = pd.to_numeric(df[col], errors='coerce')
+            return v.isna() | v.eq(0)
+
+        sin_long = df[_falta('LONGITUDE')].copy()
         sin_long['MOTIVO_INCONSISTENCIA'] = 'Sin LONGITUDE'
 
         for predio in sin_long['ID_PREDIO'].unique():
@@ -232,7 +234,7 @@ def generar_reporte_inconsistencias(
             'detalle': sin_long.drop_duplicates('ID_PREDIO')
         }
 
-        sin_lat = df[df['LATITUDE'].isna()].copy()
+        sin_lat = df[_falta('LATITUDE')].copy()
         sin_lat['MOTIVO_INCONSISTENCIA'] = 'Sin LATITUDE'
 
         for predio in sin_lat['ID_PREDIO'].unique():
@@ -371,13 +373,8 @@ def generar_reporte_inconsistencias(
 
         for predio in sin_puntaje_cond['ID_PREDIO'].unique():
             predios_con_inconsistencias.setdefault(predio, []).append('Sin puntaje')
-
-        inconsistencias['PUNTAJE'] = {
-            'total': len(sin_puntaje_cond),
-            'zona': _por_zona(sin_puntaje_cond),
-            'predios_unicos': sin_puntaje_cond['ID_PREDIO'].nunique(),
-            'detalle': sin_puntaje_cond.drop_duplicates('ID_PREDIO')
-        }
+        # inconsistencias['PUNTAJE'] se arma mas abajo, despues de los anexos
+        # tipo 50, que tambien se reportan como PUNTAJE INCONSISTENTE.
 
         # SIN AREA CONSTRUIDA
         sin_area = df[
@@ -396,32 +393,16 @@ def generar_reporte_inconsistencias(
             'detalle': sin_area.drop_duplicates('ID_PREDIO')
         }
 
-        # SIN ESTRATO: garaje de cupo sencillo (007/008, hasta 50 m2) sin
-        # estrato y en una zona que la regla de la T12 no cubre. Sin estrato la
-        # T12 decide por la actividad de la ZHF (11-16 residencial, 21-22
-        # comercial); fuera de esas, el sencillo no tiene valor y quedaba en $ 0.
-        destino = df['DESTINOCONS'].astype(str).str.strip().str.replace(r'\.0$', '', regex=True).str.zfill(3)
-        estrato = pd.to_numeric(df['ESTRPRED'], errors='coerce').fillna(0)
-        zhf = df['ZHF'].astype(str).str.strip() if 'ZHF' in df.columns else pd.Series('', index=df.index)
-        actividad = zhf.str[-3:].where(zhf.str.len() >= 11, '').str[1:]
-        area_c = pd.to_numeric(df['ACONCONS'], errors='coerce').fillna(0)
-        sin_estrato = df[destino.isin(['007', '008']) & (estrato == 0) & (area_c <= 50)
-                         & ~actividad.isin(['11', '12', '13', '14', '15', '16', '21', '22'])].copy()
-        sin_estrato['MOTIVO_INCONSISTENCIA'] = 'Garaje sencillo sin estrato en zona sin regla de la T12'
-
-        for predio in sin_estrato['ID_PREDIO'].unique():
-            predios_con_inconsistencias.setdefault(predio, []).append('Sin estrato')
-
-        inconsistencias['SIN_ESTRATO'] = {
-            'total': len(sin_estrato),
-            'zona': _por_zona(sin_estrato),
-            'predios_unicos': sin_estrato['ID_PREDIO'].nunique(),
-            'detalle': sin_estrato
-        }
+        # El garaje sencillo sin estrato en una ZHF que no es residencial
+        # (11-16) ni comercial (21-22) YA NO va aqui: el dato no esta malo, lo
+        # que falta es la regla de la T12. El predio se liquida y el garaje
+        # sale en post-inconsistencias como SIN REGLA DE LIQUIDACIÓN.
 
         # ANEXO TIPO SIN TABLA: Cerramiento y Canchas con TIPOANEXO 50. La T10
-        # no trae ese tipo para esos anexos y quedaban en $ 0 (sin regla). Se
-        # reportan aqui y sale SOLO el anexo: el resto del predio se liquida.
+        # no trae ese tipo para esos anexos y quedaban en $ 0 (sin regla). En
+        # el anexo el TIPOANEXO hace de puntaje (la fila de la T10), asi que se
+        # reportan en PUNTAJE INCONSISTENTE; pero sale SOLO el anexo: el resto del
+        # predio se liquida.
         uso_anx = df['USO_LADM'].astype(str).str.strip() if 'USO_LADM' in df.columns \
             else pd.Series('', index=df.index)
         anexo_t50 = (df['DESTANEX'].fillna(0) > 0) & uso_anx.isin(USOS_ANEXO_TIPO_50) & \
@@ -430,11 +411,15 @@ def generar_reporte_inconsistencias(
         anexo_sin_tabla['MOTIVO_INCONSISTENCIA'] = 'Cerramiento o Canchas con TIPOANEXO 50: la T10 no tiene ese tipo'
         filas_a_quitar = anexo_sin_tabla.index
 
-        inconsistencias['ANEXO_TIPO_SIN_TABLA'] = {
-            'total': len(anexo_sin_tabla),
-            'zona': _por_zona(anexo_sin_tabla),
-            'predios_unicos': anexo_sin_tabla['ID_PREDIO'].nunique(),
-            'detalle': anexo_sin_tabla
+        # PUNTAJE INCONSISTENTE = puntaje/tipo de anexo faltante o fuera de rango + anexos
+        # tipo 50 (no se cruzan: el 50 es un tipo cerrado y distinto de 0).
+        puntaje_todo = pd.concat([sin_puntaje_cond, anexo_sin_tabla])
+        inconsistencias['PUNTAJE'] = {
+            'total': len(puntaje_todo),
+            'zona': _por_zona(puntaje_todo),
+            'predios_unicos': puntaje_todo['ID_PREDIO'].nunique(),
+            'detalle': pd.concat([sin_puntaje_cond.drop_duplicates('ID_PREDIO'),
+                                  anexo_sin_tabla])
         }
 
     # ------------------------------------------------------------------
@@ -479,13 +464,13 @@ def exportar_reportes(inconsistencias, descontados, total_predios, output_path):
 
     # Las hojas de detalle salen solo con COLUMNAS_REPORTE. La hoja PREDIO
     # viene cruda del export, con DESTINOCONS/DESTANEX sin homologar: se
-    # nombran como las _2025 de las demas hojas y la comuna sale del NPN.
+    # nombran como las _2026 de las demas hojas y la comuna sale del NPN.
     hojas = {}
     for nombre, data in inconsistencias.items():
         d = data['detalle']
         if nombre == 'PREDIO':
-            d = d.rename(columns={'DESTINOCONS': 'DESTINOCONS_2025',
-                                  'DESTANEX': 'DESTANEX_2025'})
+            d = d.rename(columns={'DESTINOCONS': 'DESTINOCONS_2026',
+                                  'DESTANEX': 'DESTANEX_2026'})
             npn = d['NUMERO_PREDIAL_NACIONAL'].astype(str)
             d['COMUNA'] = npn.str[9:11]
             d['CONDICION_x'] = npn.str[21:22]
@@ -501,6 +486,13 @@ def exportar_reportes(inconsistencias, descontados, total_predios, output_path):
         d['ZONA'] = np.where(pd.to_numeric(d['COMUNA'], errors='coerce') > 22,
                              'RURAL', 'URBANO')
         hojas[nombre] = d
+
+    # El orden del RESUMEN y de las hojas: el de siempre (PUNTAJE INCONSISTENTE se arma
+    # al final, con los anexos tipo 50, pero va despues de USO INCONSISTENTE).
+    orden = ['PREDIO', 'SIN_ZHF', 'SIN_LONGITUD', 'SIN_LATITUD', 'HOMOLOGACION',
+             'CONSISTENCIA_USO', 'PUNTAJE', 'AREA_CONSTRUIDA']
+    hojas = {k: hojas[k] for k in sorted(
+        hojas, key=lambda k: orden.index(k) if k in orden else len(orden))}
 
     def resumen_de(nombres):
         # Solo los tipos que tienen casos, y al final la fila Total.
@@ -542,7 +534,8 @@ def exportar_reportes(inconsistencias, descontados, total_predios, output_path):
                                 writer.book.add_format({'num_format': '#,##0'}))
             for nombre in nombres:
                 if len(hojas[nombre]) > 0:
-                    hojas[nombre].to_excel(writer, sheet_name=nombre[:31],
+                    # La hoja se llama igual que su motivo en el RESUMEN.
+                    hojas[nombre].to_excel(writer, sheet_name=NOMBRE_MOTIVO.get(nombre, nombre)[:31],
                                            index=False)
             pd.DataFrame({'COLUMNA': list(DICCIONARIO),
                           'DESCRIPCION': list(DICCIONARIO.values())}

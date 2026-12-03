@@ -10,6 +10,11 @@ import pandas as pd
 import streamlit as st
 
 RAIZ = Path(__file__).resolve().parent.parent
+# src/ en el path: los modulos hermanos (mapa_comunas) se importan igual si la
+# app se abre directo o desde app_revision.py.
+import sys
+if str(RAIZ / "src") not in sys.path:
+    sys.path.insert(0, str(RAIZ / "src"))
 # Cada version de las tablas de valor deja sus salidas en su propia carpeta:
 # output/versiones/<VERSION>/. Las dos fuentes anonimas, una por GRANO, y el
 # detalle con identificadores, que solo existe en el equipo local.
@@ -57,11 +62,11 @@ ENLACE_DETALLE_DRIVE = ("https://drive.google.com/drive/folders/"
                         "1Kt-LnURIXhQThsZSS-vogcYtu8uBy5_C")
 
 # Donde cada corrida deja el detalle liquidado.
-CARPETA_REPORTE = RAIZ / "results" / "COMPARACION_VIGENCIA"
+CARPETA_REPORTE = RAIZ / "output" / "results" / "COMPARACION_VIGENCIA"
 
 
 def _mas_nuevo(patron):
-    """El archivo mas nuevo de results/ que case con el patron, o None."""
+    """El archivo mas nuevo de output/results/ que case con el patron, o None."""
     if not CARPETA_REPORTE.is_dir():
         return None
     # Se descartan los "~$...": son los bloqueos que deja Excel al abrir un
@@ -79,7 +84,7 @@ def detalle_liquidado_mas_reciente(version: str):
 
 def comparacion_versiones_mas_reciente():
     """El COMPARACION_VERSIONES_*.xlsx mas nuevo, o None si no hay."""
-    carpeta = RAIZ / "results" / "COMPARACION_VERSIONES"
+    carpeta = RAIZ / "output" / "results" / "COMPARACION_VERSIONES"
     if not carpeta.is_dir():
         return None
     hallados = sorted((f for f in carpeta.glob("COMPARACION_VERSIONES_*.xlsx")
@@ -1175,9 +1180,9 @@ def resumen(d: pd.DataFrame, col: str,
     return pd.concat([t, pd.DataFrame(filas)[t.columns]], ignore_index=True)
 
 
+# La revision con identificadores es otra app, solo local: src/app_revision.py.
 hoja_tablas, hoja_graf, hoja_detalle, hoja_anexos, hoja_reglas = st.tabs(
-    ["📊 Tablas", "📈 Gráficos", "🔎 Detalle",
-     "🧱 Anexos y parqueaderos", "📋 Reglas"])
+    ["📊 Tablas", "📈 Gráficos", "🔎 Detalle", "🧱 Anexos y parqueaderos", "📋 Reglas"])
 
 # Todo se arma una sola vez aca arriba: las tres hojas y el Excel leen de estos
 # mismos objetos, asi no hay dos sitios calculando lo mismo y desviandose.
@@ -1488,6 +1493,109 @@ with hoja_graf:
                      alt.Tooltip("%:Q", title="% del total", format=",.1f")],
         ).properties(height=300).configure(locale=LOCALE_VEGA),
         width="stretch")
+
+    # Mapa de Cali: cada comuna (o corregimiento) coloreada con la variacion
+    # de la seleccion de la barra lateral. Lo dibuja mapa_comunas.py, el mismo
+    # de la hoja Revision. Sin el GeoJSON de limites simplemente no sale.
+    import mapa_comunas
+    if mapa_comunas.hay_limites():
+        st.divider()
+        nombre_zona_m = "comuna" if ZONA_SEL == "URBANO" else "corregimiento"
+        st.markdown(f"**Mapa por {nombre_zona_m}**")
+        c1, c2 = st.columns([3, 1]) if varias_versiones else (st.container(), None)
+        indicador = c1.radio(
+            "Color según", ["Variación mediana", f"% de {unidades} que suben",
+                            f"% de {unidades} que bajan"],
+            horizontal=True, key="mapa_indicador")
+        v_mapa = (c2.selectbox("Versión", sel_versiones, key="mapa_version")
+                  if varias_versiones else sel_versiones[0])
+        base_m = dff[dff["VERSION"] == v_mapa]
+        stats = (base_m.assign(_COD=base_m["COMUNA"].astype(str).str.zfill(2),
+                               _VAR=pd.to_numeric(base_m[medida["var"]], errors="coerce"))
+                 .groupby("_COD")
+                 .agg(N=("_VAR", "size"),
+                      VAR=("_VAR", "median"),
+                      SUBEN=("_VAR", lambda s: (s > 0).mean() * 100),
+                      BAJAN=("_VAR", lambda s: (s < 0).mean() * 100),
+                      BASE=(medida["vig"], "median"),
+                      LIQ=(medida["liq"], "median")))
+        tooltip = pd.DataFrame({
+            unidades.capitalize(): stats["N"].map(entero),
+            f"Mediana {V_BASE}": stats["BASE"].map(pesos),
+            f"Mediana {V_LIQ}": stats["LIQ"].map(pesos),
+            "Variación mediana": stats["VAR"].map(lambda v: pct(v, 1, signo=True)),
+            "Suben": stats["SUBEN"].map(lambda v: pct(v, 1)),
+            "Bajan": stats["BAJAN"].map(lambda v: pct(v, 1))})
+        if indicador == "Variación mediana":
+            mapa_comunas.dibujar(stats["VAR"], ZONA_SEL, escala="divergente",
+                                 titulo="Variación mediana", tooltip=tooltip,
+                                 formato=lambda v: pct(v, 1, signo=True))
+        else:
+            suben = "suben" in indicador
+            mapa_comunas.dibujar(
+                stats["SUBEN" if suben else "BAJAN"], ZONA_SEL, escala="secuencial",
+                titulo=indicador, tooltip=tooltip, tope=100,
+                color_final=mapa_comunas.NARANJA if suben else mapa_comunas.AZUL,
+                formato=lambda v: pct(v, 0))
+        st.caption(f"Cada {nombre_zona_m} con la selección de la barra lateral. "
+                   f"En gris: sin {unidades} en la selección. Pasa el mouse "
+                   "para ver las medianas de las dos vigencias.")
+
+    # Mapa de calor: cada fila es una comuna (o corregimiento) y cada columna
+    # un rango de variacion; el color es el % de los predios DE ESA comuna que
+    # cae en el rango, asi las filas se comparan aunque tengan tamanos distintos.
+    st.divider()
+    nombre_zona = "comuna" if ZONA_SEL == "URBANO" else "corregimiento"
+    st.markdown(f"**Mapa de calor por {nombre_zona} según variación porcentual**")
+    st.caption(f"Cada fila suma 100%: el color indica qué parte de los {unidades} "
+               f"de cada {nombre_zona} cae en cada rango de variación.")
+    v_calor = (st.selectbox("Versión", sel_versiones, key="calor_version")
+               if varias_versiones else sel_versiones[0])
+    base_calor = dff[dff["VERSION"] == v_calor] if "VERSION" in dff.columns else dff
+    calor = (base_calor.assign(
+                 RANGO=pd.cut(base_calor[medida["var"]],
+                              bins=[-float("inf"), -50, -25, -10, 10, 25, 50, float("inf")],
+                              labels=RANGOS),
+                 ZONA_COD=base_calor["COMUNA"].astype(str).str.zfill(2))
+             .groupby(["ZONA_COD", "RANGO"], observed=False).size()
+             .rename(COL_N).reset_index())
+    calor["TOTAL"] = calor.groupby("ZONA_COD")[COL_N].transform("sum")
+    calor = calor[calor["TOTAL"] > 0]
+    if calor.empty:
+        st.info("No hay datos con estos filtros.")
+    else:
+        calor["%"] = calor[COL_N] / calor["TOTAL"] * 100
+        calor["Texto"] = calor["%"].map(lambda v: f"{v:.0f}%" if v >= 0.5 else "")
+        if ZONA_SEL == "RURAL":
+            calor["ETIQUETA"] = calor["ZONA_COD"].map(
+                lambda c: f"{c} · {CORREGIMIENTOS[c]}" if c in CORREGIMIENTOS else c)
+        else:
+            calor["ETIQUETA"] = calor["ZONA_COD"]
+        orden_filas = sorted(calor["ETIQUETA"].unique())
+        celdas = alt.Chart(calor).encode(
+            x=alt.X("RANGO:N", title=None, sort=RANGOS,
+                    axis=alt.Axis(labelAngle=0, orient="top")),
+            y=alt.Y("ETIQUETA:N", title=nombre_zona.capitalize(), sort=orden_filas),
+        )
+        st.altair_chart(
+            (celdas.mark_rect(stroke="white", strokeWidth=1).encode(
+                color=alt.Color("%:Q", title=f"% de la {nombre_zona}",
+                                scale=alt.Scale(scheme="blues", domain=[0, 100])),
+                tooltip=[alt.Tooltip("ETIQUETA:N", title=nombre_zona.capitalize()),
+                         alt.Tooltip("RANGO:N", title="Rango"),
+                         alt.Tooltip(f"{COL_N}:Q", title=unidades.capitalize(),
+                                     format=",.0f"),
+                         alt.Tooltip("TOTAL:Q", title=f"Total {nombre_zona}",
+                                     format=",.0f"),
+                         alt.Tooltip("%:Q", title=f"% de la {nombre_zona}",
+                                     format=",.1f")])
+             + celdas.mark_text(fontSize=11).encode(
+                text="Texto:N",
+                color=alt.condition("datum['%'] > 55", alt.value("white"),
+                                    alt.value("#1d2939"))))
+            .properties(height=max(22 * len(orden_filas), 200))
+            .configure(locale=LOCALE_VEGA),
+            width="stretch")
 
 
 

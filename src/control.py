@@ -1,4 +1,21 @@
-"""Control de filas entre etapas: que no se pierdan ni se dupliquen.
+"""
+Seguimiento de la corrida: cuanto tarda cada paso y que no se pierdan filas.
+Lo usan main.py, tabla_construccion.py, Liquidacion_tablas.py y
+comparacion_vigencia.py. Junta lo que antes eran perf.py y control_filas.py.
+
+    from control import crono, control
+
+1. TIEMPOS (crono)
+
+    crono.inicio("LIQUIDACION")              # marca el arranque (opcional)
+    crono.marca("PASO 1: construcciones")    # tiempo desde la marca anterior
+    crono.resumen()                          # tabla ordenada por duracion
+
+Si se llama crono.marca() sin crono.inicio() (p. ej. desde la app), el
+cronometro arranca solo en la primera marca.
+
+2. CONTROL DE FILAS (control)
+Control de filas entre etapas: que no se pierdan ni se dupliquen.
 
 Se marca la base al salir de cada etapa. Como LLAVE_CONST es unica, no se
 comparan cantidades sino las llaves mismas: en cada corte se sabe cuales
@@ -9,7 +26,7 @@ Cuando una etapa pierde filas sin haberlo declarado se avisa EN ESE MOMENTO,
 con ejemplos de las llaves, no al final del proceso. Con estricto=True ademas
 se detiene, para no gastar veinte minutos produciendo una salida incompleta.
 
-    from control_filas import control
+    from control import control
 
     control.marca("entrada", convencionales=df_conv, no_convencionales=df_noconv)
     control.marca("homologacion", df_const)
@@ -19,11 +36,61 @@ se detiene, para no gastar veinte minutos produciendo una salida incompleta.
 Cuesta ~1 s por corte sobre 900.000 filas. Con Control(rapido=True) solo vigila
 totales y baja a milisegundos. Se apaga con la variable SIN_CONTROL_FILAS.
 """
-
 import os
 import time
 
 import pandas as pd
+
+
+# =====================================================================
+# 1. TIEMPOS
+# =====================================================================
+class Crono:
+    def __init__(self):
+        self.t0 = None
+        self.tprev = None
+        self.marcas = []
+
+    def inicio(self, nombre="proceso"):
+        now = time.perf_counter()
+        self.t0 = now
+        self.tprev = now
+        self.nombre = nombre
+        self.marcas = []
+        print(f"\n⏱️  [CRONO] INICIO · {nombre}")
+
+    def marca(self, etiqueta):
+        now = time.perf_counter()
+        if self.t0 is None:          # auto-inicio (p. ej. corriendo desde la app)
+            self.t0 = now
+            self.tprev = now
+            self.nombre = "auto"
+        delta = now - self.tprev
+        total = now - self.t0
+        self.tprev = now
+        self.marcas.append((etiqueta, delta))
+        print(f"⏱️  [CRONO] {etiqueta:<48s} +{delta:8.2f}s   (acum {total:8.2f}s)")
+
+    def resumen(self):
+        print("\n" + "=" * 72)
+        print("⏱️  RESUMEN DE TIEMPOS (ordenado por duración)")
+        print("=" * 72)
+        total = 0.0
+        for etq, d in sorted(self.marcas, key=lambda x: x[1], reverse=True):
+            total += d
+            print(f"  {etq:<50s} {d:9.2f}s")
+        print("-" * 72)
+        print(f"  {'SUMA DE MARCAS':<50s} {total:9.2f}s")
+        print("=" * 72 + "\n")
+
+
+# Instancia única compartida por todos los módulos
+crono = Crono()
+
+
+# =====================================================================
+# 2. CONTROL DE FILAS
+# =====================================================================
 
 
 LLAVE = "LLAVE_CONST"
@@ -248,7 +315,7 @@ def _si(nombre):
     return os.environ.get(nombre, "").strip().lower() in ("1", "true", "si", "s")
 
 
-# Compartido por todos los modulos, como perf.crono: cada uno marca su etapa y
+# Compartido por todos los modulos, como crono: cada uno marca su etapa y
 # main.py imprime la tabla al final.
 #
 #   SIN_CONTROL_FILAS=1        lo apaga entero

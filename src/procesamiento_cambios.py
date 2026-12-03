@@ -221,3 +221,65 @@ def procesar_cambios(df):
           + (f" {d.loc[sin, 'USO_ORIGEN'].value_counts(dropna=False).head(5).to_dict()}"
              if sin.any() else ""))
     return d
+
+
+# ---------------------------------------------------------------------------
+# Cambios de RECONOCIMIENTO (uso, puntaje, area...)
+# ---------------------------------------------------------------------------
+# Este es el SEGUNDO archivo de cambios. El de arriba (caracteristicas_unidad)
+# lo manda Cartografia y trae el predio COMPLETO: se borra lo de la base y se
+# pone lo del archivo. Este lo manda Reconocimiento y trae solo las
+# construcciones que cambiaron de uso, puntaje, area, pisos o ano: se cruzan
+# con la base y se corrigen esas columnas; el resto del predio queda igual.
+# Viene del R de la liquidacion 2025 (20251218_CAMBIOS_USO_PUNTAJE.xlsx).
+COLUMNAS_RECONOCIMIENTO = ["ACONCONS", "PUNTCONS", "TPISCONS", "ANOCONST"]
+# RETIRAR = SI: la construccion ya no existe y se quita de la base (en el
+# archivo de 2025 eran anexos). El R no lo aplicaba: esas filas no cruzaban.
+
+
+def procesar_cambios_reconocimiento(df):
+    """Limpia el archivo de Reconocimiento y arma la llave del cruce.
+
+    La llave es la del R: ID_PREDIO + el area redondeada a entero, contra el
+    area de la construccion en la base. El area del archivo es ACONCONS, o
+    ACONANEX si es un anexo (ACONCONS en 0; el R no los cruzaba). Un dato vacio
+    o en 0 quiere decir "no cambio": la base conserva el suyo (un puntaje,
+    pisos, ano o area en 0 no es un dato). El uso se traduce a codigo LADM
+    como en el de Cartografia; si no se reconoce, el uso no se toca."""
+    d = df.copy()
+    d.columns = d.columns.str.upper().str.strip()
+    falta = {"ID_PREDIO", "ACONCONS"} - set(d.columns)
+    if falta:
+        raise ValueError(f"El archivo de cambios de reconocimiento no trae {sorted(falta)}")
+    vacias = d["ID_PREDIO"].isna() | (d["ID_PREDIO"].astype(str).str.strip() == "")
+    d = d[~vacias].copy()
+    d["ID_PREDIO"] = (pd.to_numeric(d["ID_PREDIO"], errors="coerce")
+                        .astype("Int64").astype(str))
+    for c in COLUMNAS_RECONOCIMIENTO + ["ACONANEX"]:
+        d[c] = pd.to_numeric(d[c], errors="coerce") if c in d.columns else np.nan
+    area = d["ACONCONS"].where(d["ACONCONS"].fillna(0) > 0, d["ACONANEX"])
+    d["LLAVE_RECONOCIMIENTO"] = (d["ID_PREDIO"] + "_"
+                                 + area.round(0).astype("Int64").astype(str))
+    d["ACONCONS"] = area                    # el area del cambio, sea cual sea
+    for c in COLUMNAS_RECONOCIMIENTO:
+        d[c] = d[c].where(d[c] > 0)          # 0 = sin dato
+    d["RETIRAR"] = (d["RETIRAR"].astype(str).str.strip().str.upper().isin(["SI", "SÍ", "1", "X"])
+                    if "RETIRAR" in d.columns else False)
+
+    if "USO_LADM" in d.columns:
+        traducido = d["USO_LADM"].map(codigo_uso)
+        d["USO_ORIGEN"] = d["USO_LADM"]
+        d["USO_LADM"] = traducido.str[0]
+        d["COD_USO"] = pd.to_numeric(traducido.str[1], errors="coerce")
+    else:
+        d["USO_ORIGEN"], d["USO_LADM"], d["COD_USO"] = None, None, np.nan
+
+    no_reconocido = d["USO_ORIGEN"].notna() & d["USO_ORIGEN"].astype(str).str.strip().ne("") \
+        & d["USO_LADM"].isna()
+    print(f"   Cambios de reconocimiento: {len(d):,} filas de {d['ID_PREDIO'].nunique():,} "
+          f"predios ({int(vacias.sum()):,} filas vacias descartadas)")
+    if no_reconocido.any():
+        print(f"   ⚠️ {int(no_reconocido.sum()):,} filas con un uso que no se reconoce "
+              f"(se deja el de la base): "
+              f"{d.loc[no_reconocido, 'USO_ORIGEN'].value_counts().head(5).to_dict()}")
+    return d

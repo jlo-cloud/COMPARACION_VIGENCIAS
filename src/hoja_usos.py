@@ -17,7 +17,7 @@ from tabla_construccion import (COMUNAS_7, COMUNAS_10, COMUNAS_5, COMUNAS_5N,
                                 COMUNAS_FALTANTES)
 
 RAIZ = Path(os.environ.get("PRELIQ_RAIZ") or Path(__file__).resolve().parent.parent)
-CARPETA_HOMOLOGACION = RAIZ / "input" / "tablas"
+CARPETA_HOMOLOGACION = RAIZ / "input" / "tablas_de valor"
 HOJA = "USOS"
 # Tono clarito por categoria en las columnas del uso (A a H).
 COLOR_CATEGORIA = {"residencial": "E8F1FB", "comercial": "FDF0E4",
@@ -26,7 +26,7 @@ COLOR_CATEGORIA = {"residencial": "E8F1FB", "comercial": "FDF0E4",
 # El mismo uso escrito distinto en la base y en el libro de homologacion.
 ALIAS_USOS = {"Saunas_y_Banos_Turcos": "Saunas_y_Banios_Turcos"}
 HOJA_CONV = "CONVENCIONALES"
-CARPETA_SALIDA = RAIZ / "results" / "HOMOLOGACION"
+CARPETA_SALIDA = RAIZ / "output" / "results" / "REGLAS_LIQUIDACION"
 
 # Tablas que se reparten por grupo de comunas y tipologia de la ZHF.
 TIPOLOGIAS = {
@@ -43,6 +43,13 @@ TABLAS_17C = ["T5_INSTITUCIONAL_ED", "T6_INSTITUCIONAL_SA",
               "T11_CCOMERCIALES", "T13_UNIDAD_DEPORTIVA"]
 # Pensiones y residencias (038): tabla fija, ver Liquidacion_tablas.py.
 TABLA_FIJA = {"Pensiones_y_Residencias": ["023"]}
+# Regla institucional-residencial (27/11/2026), ver Liquidacion_tablas.py.
+COMUNAS_INST_RESIDENCIAL = "07, 14, 15, 20, 21"
+NOTA_INST_RES = ("Regla aprobada el 27/11/2026: institucional (T5 a T8) en ZHF residencial "
+                 "se liquida con la tabla residencial. TABLA_ORIGEN sigue siendo la institucional.")
+NOTA_INST_EXCEPCION = (f"Excepto en las comunas {COMUNAS_INST_RESIDENCIAL} con ZHF residencial "
+                       "(011 a 016): ahí va con la tabla residencial (ver la fila T1_RESIDENCIAL "
+                       "de este uso).")
 
 COMUNAS_17 = sorted(set(COMUNAS_7) | set(COMUNAS_10) - set(COMUNAS_FALTANTES))
 EXTRA = sorted(COMUNAS_FALTANTES)
@@ -52,7 +59,7 @@ NOTAS = {
     "MODELO": "Se liquida por modelo; con el modelo apagado queda en $ 0.",
     "ESPECIALES": "Valor especial: no sale de tabla.",
     "SIN TABLA": "Sin tabla de valor asignada.",
-    "T10_ANEXOS": "Anexo: la T10 no está aprobada, no se revaloriza.",
+    "T10_ANEXOS": "Anexo: se liquida con la T10 por su clave (destino del anexo + tipo de anexo).",
     "T12_PARQUEADEROS": "Parqueaderos: regla propia (T12), fuera del consolidado.",
 }
 
@@ -88,7 +95,7 @@ def descripcion_usos() -> pd.DataFrame:
         "HOMOLOGACION_Y_TABLAS_DE_VALOR_USOS_LADM_*.xlsx"))
     libros = [f for f in libros if not f.name.startswith("~$")]
     if not libros:
-        print("   (sin libro de homologacion en input/tablas: la hoja USOS sale "
+        print("   (sin libro de homologacion en input/tablas_de valor: la hoja USOS sale "
               "sin la parte descriptiva)")
         return pd.DataFrame()
     u = pd.read_excel(libros[-1], sheet_name="Uso", header=1, dtype=str)
@@ -308,7 +315,7 @@ def condicion_regla(uso, base, grupo, cond9, mod, por_modelo, reglas_txt) -> str
 def filas_usos(liq: pd.DataFrame, mapa: dict) -> pd.DataFrame:
     """Una fila por uso, tabla, grupo de comunas y condicion (9 o no 9)."""
     cols = [c for c in ("USO_LADM", "CONDICION", "COMUNA", "TABLA_ORIGEN",
-                        "DESTINOCONS", "DESTANEX") if c in liq.columns]
+                        "DESTINOCONS", "DESTANEX", "TABLA_VALOR_RESIDENCIAL") if c in liq.columns]
     d = liq[cols].copy()
     d["COMUNA"] = d["COMUNA"].astype(str).str.strip().str.zfill(2)
     d = d[d["COMUNA"].isin(COMUNAS_17 + EXTRA)]           # sin rurales
@@ -322,12 +329,20 @@ def filas_usos(liq: pd.DataFrame, mapa: dict) -> pd.DataFrame:
     d["CONDICION"] = d["CONDICION"].astype(str)
     d["BASE"] = d["TABLA_ORIGEN"].map(familia)
     d["COND9"] = d["TABLA_ORIGEN"].str.endswith("_9")
+    # Institucionales liquidadas con la residencial (regla del 27/11/2026): van
+    # en su propia fila, como T1_RESIDENCIAL de las 5C nuevas.
+    res = (d["TABLA_VALOR_RESIDENCIAL"].fillna("").astype(str)
+           if "TABLA_VALOR_RESIDENCIAL" in d else pd.Series("", index=d.index))
+    d["RES"] = res.ne("")
+    d.loc[d["RES"], "BASE"] = "T1_RESIDENCIAL"
+    d.loc[d["RES"], "COND9"] = res[d["RES"]].str.contains("COND_9")
     # Garajes, parqueaderos y depositos (T12) se asignan solo por destino: van
     # en las 17 comunas, como las tablas de bloque unico.
-    d["GRUPO"] = [grupo_de(b, c) if b in TIPOLOGIAS
+    d["GRUPO"] = ["5C_N" if r_ else
+                  grupo_de(b, c) if b in TIPOLOGIAS
                   else ("17C" if b in TABLAS_17C or b == "T12_PARQUEADEROS"
                         else "")
-                  for b, c in zip(d["BASE"], d["COMUNA"])]
+                  for b, c, r_ in zip(d["BASE"], d["COMUNA"], d["RES"])]
 
     try:
         from comparacion_vigencia import CONFIG as CONFIG_VIG
@@ -346,8 +361,21 @@ def filas_usos(liq: pd.DataFrame, mapa: dict) -> pd.DataFrame:
         reglas_txt.setdefault((r["uso"], r["fam"]), []).append(r["texto_cond"])
 
     filas = []
-    for (uso, base, grupo, cond9, mod), s in d.groupby(
-            ["USO_LADM", "BASE", "GRUPO", "COND9", "MOD"], sort=False):
+    for (uso, base, grupo, cond9, mod, res_), s in d.groupby(
+            ["USO_LADM", "BASE", "GRUPO", "COND9", "MOD", "RES"], sort=False):
+        if res_:
+            # Institucional con la residencial: columna 10C COND_9 / COND_0
+            enlaces = [(tip, mapa.get((f"T1_RESIDENCIAL_{tip}" + ("_9" if cond9 else ""), "10C")))
+                       for tip in TIPOLOGIAS["T1_RESIDENCIAL"]]
+            filas.append({"USO_LADM": uso, "CONDICIÓN": "9" if cond9 else "Diferente de 9",
+                          "TABLA DE VALOR": ("T1_RESIDENCIAL · " + ("COND_9" if cond9 else "COND_0")
+                                             + " · institucional en ZHF residencial"),
+                          "GRUPO": grupo, "COMUNAS": COMUNAS_INST_RESIDENCIAL,
+                          "CONSTRUCCIONES": len(s), "OBSERVACIÓN": NOTA_INST_RES,
+                          "_ENLACES": enlaces, "_ORDEN": ORDEN_GRUPO.get(grupo, 9),
+                          "_COND9": cond9, "_MOD": mod,
+                          "_COD": s["_COD"].mode().iat[0] if len(s) else ""})
+            continue
         condicion = condicion_aplicacion_enero(uso, base, grupo, cond9)
 
         enlaces = []                                     # (texto, columna)
@@ -378,6 +406,9 @@ def filas_usos(liq: pd.DataFrame, mapa: dict) -> pd.DataFrame:
             nota = f"{nota} {extra}".strip()
         if uso in TABLA_FIJA:
             nota = f"Tabla fija {base}_{TABLA_FIJA[uso][0]} en todas las comunas."
+        if base in ("T5_INSTITUCIONAL_ED", "T6_INSTITUCIONAL_SA",
+                    "T7_INSTITUCIONAL_SER", "T8_INSTITUCIONAL_IG"):
+            nota = f"{nota} {NOTA_INST_EXCEPCION}".strip()
         if base == "MODELO":
             tabla, enlaces = "MODELO", []                # sin hipervinculo
         elif mod:
@@ -400,9 +431,21 @@ def filas_rurales() -> pd.DataFrame:
     forma que filas_usos(). Salen del insumo limpio de reglas_rurales.py."""
     import reglas_rurales
     reglas = reglas_rurales.cargar_reglas()
+    viv = reglas[(reglas["DESTINOCONS"] == "012") & (reglas["ESTADO"] == "TABLA")]         .set_index("USO_ZHF")["COLUMNA"]
+    sin_ph = getattr(reglas_rurales, "RURAL_PH_COMO_NO_PH", {})
     filas = []
     for r in reglas.itertuples(index=False):
-        if r.ESTADO == "TABLA":
+        nota = ""
+        if r.DESTINOCONS in sin_ph:
+            nota = (f"En lo rural se liquida con la regla de su uso sin PH (destino "
+                    f"{sin_ph[r.DESTINOCONS]}), no con esta fila de la entrega.")
+        inst_res = (r.ESTADO == "TABLA" and str(r.COLUMNA).startswith(("T5_", "T6_", "T7_", "T8_"))
+                    and r.USO_ZHF in ("11", "12", "13", "14", "15", "16") and r.USO_ZHF in viv.index)
+        if inst_res:
+            tabla, enlaces = viv[r.USO_ZHF], [(r.USO_ZHF, viv[r.USO_ZHF])]
+            nota = (f"{NOTA_INST_RES} Columna de la Vivienda_Hasta_3_Pisos (012) en este uso de "
+                    f"la ZHF; la entrega decía {r.COLUMNA}.")
+        elif r.ESTADO == "TABLA":
             tabla, enlaces = r.COLUMNA, [(r.USO_ZHF, r.COLUMNA)]
         else:
             tabla = {"MODELO": "MODELO", "T10": "T10_ANEXOS", "T12": "T12_PARQUEADEROS"}.get(
@@ -419,7 +462,7 @@ def filas_rurales() -> pd.DataFrame:
         filas.append({"USO_LADM": ALIAS_USOS.get(uso, uso),
                       "CONDICIÓN": condicion, "TABLA DE VALOR": tabla, "GRUPO": "",
                       "COMUNAS": "51 a 65 (corregimientos)",
-                      "CONSTRUCCIONES": 0, "OBSERVACIÓN": "",
+                      "CONSTRUCCIONES": 0, "OBSERVACIÓN": nota,
                       "_ENLACES": enlaces, "_ORDEN": 9, "_COND9": False, "_MOD": False,
                       "_COD": r.DESTINOCONS, "ZONA": "RURAL",
                       "_USO_ZHF": r.USO_ZHF or "00"})
@@ -451,7 +494,7 @@ def agregar_hoja_usos(liq: pd.DataFrame | None = None,
         liq = pd.read_parquet(CONFIG_VIG["parquet_liquidacion"],
                               columns=["USO_LADM", "CONDICION", "COMUNA",
                                        "TABLA_ORIGEN", "DESTINOCONS",
-                                       "DESTANEX"])
+                                       "DESTANEX", "TABLA_VALOR_RESIDENCIAL"])
     from comparacion_vigencia import _mapa_tablas_valor
     mapa = _mapa_tablas_valor(str(ruta))
 
@@ -1000,7 +1043,7 @@ def hoja_condicion_modelo(wb) -> None:
          "la condición", "USO sin _PH con CONDICION 9 (7 comunas, no afecta el valor)"],
     ], ["FCE4D6", "FCE4D6", "FCE4D6", None])
     ws.cell(f - 1, 1, "El detalle de cada caso está en "
-                      "output/Pre_inconsistencias/reporte_pre_inconsistencias_"
+                      "output/results/INCONSISTENCIAS/PRE/reporte_pre_inconsistencias_"
                       "<fecha>.xlsx, hoja CONSISTENCIA_USO.").font = Font(
         italic=True, color="4A5565")
     ws.merge_cells(start_row=f - 1, start_column=1, end_row=f - 1, end_column=4)
@@ -1040,7 +1083,7 @@ def hoja_usos_enero(wb, bloques: dict, bloque_t12: dict | None) -> tuple:
         "HOMOLOGACION_Y_TABLAS_DE_VALOR_USOS_LADM_*.xlsx"))
         if not f.name.startswith("~$")]
     if not libros:
-        raise RuntimeError("No esta el libro de homologacion en input/tablas.")
+        raise RuntimeError("No esta el libro de homologacion en input/tablas_de valor.")
     en = load_workbook(libros[-1])[HOJA_USO_ENERO]
 
     if HOJA in wb.sheetnames:

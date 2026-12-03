@@ -31,7 +31,7 @@ def filas_en_cero(columnas) -> pd.DataFrame:
     import pyarrow.parquet as pq
     ruta = CONFIG["parquet_liquidacion"]
     hay = set(pq.ParquetFile(ruta).schema_arrow.names)
-    usar = [c for c in ("ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "ESTRPRED",
+    usar = [c for c in ("ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "COMUNA", "ESTRPRED",
                         "USO_LADM", "CONDICION", "TABLA_ORIGEN", "TABLA_RURAL", "MOTIVO_RURAL",
                         "ZHF", "TIPOLOGIA_ZHF", "ESPECIAL", "PUNTCONS", "ANOCONST", "ACONCONS",
                         "AREA_CONST", "VALORCONS", "VALOANEX", "VM2", "LIQ_PARQUEADERO")
@@ -46,7 +46,7 @@ def filas_en_cero(columnas) -> pd.DataFrame:
     out = pd.DataFrame(index=z.index)
     for c in columnas:
         out[c] = 0
-    for c in ("ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "USO_LADM",
+    for c in ("ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "COMUNA", "USO_LADM",
               "TABLA_ORIGEN", "ZHF", "TIPOLOGIA_ZHF"):
         if c in z.columns:
             out[c] = z[c].astype(str).replace({"nan": "", "None": "", "<NA>": ""})
@@ -79,13 +79,9 @@ def filas_en_cero(columnas) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    p.add_argument("--muestra", type=int, default=None,
-                   help="filas del Excel, repartidas entre las tablas "
-                        "(por defecto salen todas)")
-    a = p.parse_args()
-
+def armar_detalle() -> pd.DataFrame:
+    """Las filas y columnas de la hoja Detalle, sin escribir el Excel. La usa
+    tambien la hoja Revision de la app local (app_revision.py)."""
     origen = CONFIG["parquet_detalle"]
     if not os.path.exists(origen):
         raise SystemExit(f"No existe {origen}. Corra primero: python src/main.py")
@@ -96,13 +92,6 @@ def main():
     det = pd.read_parquet(origen)
     # En el Excel la actividad de la ZHF se llama USO_ZHF
     det = det.rename(columns={"ACTIVIDAD_ECONOMICA": "USO_ZHF"})
-
-    # El mismo nombre que le ponia el main.
-    sufijo = "" if CONFIG["base_valor"] == "CATASTRAL" else "_COMERCIAL"
-    ruta = os.path.join(
-        CONFIG["carpeta_results"],
-        f"DETALLE_LIQUIDADOS_{CONFIG['version_tablas']}{sufijo}_"
-        f"{datetime.now():%Y%m%d}.xlsx")
 
     # Los anexos (T10) y parqueaderos (T12) no pasan por la comparacion
     # principal -no tienen puntaje y se valoran por clave o por cupo-, pero van
@@ -118,9 +107,10 @@ def main():
         texto = (c in det.columns
                  and not pd.api.types.is_numeric_dtype(det[c]))
         filas[c] = "" if texto else 0
-    for c in ("ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "USO_LADM",
+    for c in ("ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "COMUNA", "USO_LADM",
               "TABLA_ORIGEN", "CLAVE"):
-        filas[c] = anx[c].astype(str)
+        if c in anx.columns:
+            filas[c] = anx[c].astype(str)
     filas["TABLA_VALOR"] = anx["TABLA_ORIGEN"].map(
         {"T10_ANEXOS": "T10_NO_CONVENCIONAL_17C",
          "T12_PARQUEADEROS": "T12_PARQUEADEROS"})
@@ -180,6 +170,23 @@ def main():
     det.loc[rural, "AREA_MANEJO"] = reglas_rurales.area_manejo(zhf_r).to_numpy()
     print(f"   + {len(cero):,} construcciones en $ 0 (EN_CERO = 1), como en "
           f"post-inconsistencias")
+    return det
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    p.add_argument("--muestra", type=int, default=None,
+                   help="filas del Excel, repartidas entre las tablas "
+                        "(por defecto salen todas)")
+    a = p.parse_args()
+    det = armar_detalle()
+
+    # El mismo nombre que le ponia el main.
+    sufijo = "" if CONFIG["base_valor"] == "CATASTRAL" else "_COMERCIAL"
+    ruta = os.path.join(
+        CONFIG["carpeta_results"],
+        f"DETALLE_LIQUIDADOS_{CONFIG['version_tablas']}{sufijo}_"
+        f"{datetime.now():%Y%m%d}.xlsx")
 
     # Urbano y rural en la MISMA hoja Detalle: la columna ZONA los separa
     # (el R de resumenes filtra ZONA = URBANO). Aparte solo va la cobertura

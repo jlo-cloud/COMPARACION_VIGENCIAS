@@ -15,30 +15,39 @@ import numpy as np
 import pandas as pd
 
 # Las mismas columnas y el mismo diccionario de las hojas de pre-inconsistencias.
-# La hoja SIN_REGLA_LIQUIDACION lleva ademas DETALLE, porque junta varios casos.
+# La hoja SIN REGLA DE LIQUIDACIÓN lleva ademas DETALLE, porque junta varios casos.
 from pre_inconsistencias import COLUMNAS_REPORTE as COLUMNAS, DICCIONARIO as _DICC_PRE  # noqa: E402
 
 DICCIONARIO = {**_DICC_PRE,
-               "DETALLE": "Solo en SIN_REGLA_LIQUIDACION: el caso puntual (anexo o parqueadero "
+               "DETALLE": "Solo en SIN REGLA DE LIQUIDACIÓN: el caso puntual (anexo o parqueadero "
                           "sin valor en su tabla, rural sin tabla en la entrega, uso sin tabla)"}
 
-# Los motivos, en este orden, y la hoja de cada uno.
-MOTIVOS = {"MODELO": "MODELO", "ESPECIAL": "ESPECIAL", "SIN ZHF": "SIN_ZHF",
-           "SIN REGLA DE LIQUIDACIÓN": "SIN_REGLA_LIQUIDACION"}
+# Los motivos, en este orden. Cada hoja se llama igual que su motivo en el
+# RESUMEN.
+MOTIVOS = {m: m for m in ("MODELO", "ESPECIAL", "SIN ZHF", "SIN REGLA DE LIQUIDACIÓN")}
 
 
 def motivo_cero(d: pd.DataFrame) -> pd.Series:
     t = d["TABLA_ORIGEN"].astype(str)
     rural = (d["MOTIVO_RURAL"].fillna("").astype(str) if "MOTIVO_RURAL" in d.columns
              else pd.Series("", index=d.index))
+    # Garaje sencillo sin estrato: la T12 decide por la actividad de la ZHF
+    # (11-16 residencial, 21-22 comercial); en otra zona no hay regla.
+    sin_estrato = (pd.to_numeric(d["ESTRPRED"], errors="coerce").fillna(0).eq(0)
+                   if "ESTRPRED" in d.columns else pd.Series(False, index=d.index))
+    sencillo = (d["TIPO_PARQ"].astype(str).eq("Sencillo") if "TIPO_PARQ" in d.columns
+                else pd.Series(False, index=d.index))
     return pd.Series(np.select(
         [t == "ESPECIALES", t == "MODELO", (t == "SIN TABLA") & rural.ne(""),
-         t == "SIN TABLA", t == "T10_ANEXOS", t == "T12_PARQUEADEROS"],
+         t == "SIN TABLA", t == "T10_ANEXOS",
+         (t == "T12_PARQUEADEROS") & sin_estrato & sencillo, t == "T12_PARQUEADEROS"],
         ["Especial (destino 020/023): no se valora por tabla",
          "Va por modelo: los modelos estan apagados",
          "Rural - " + rural.str.replace("rural: ", "", regex=False),
          "Sin tabla asignada: el uso no tiene regla",
          "Anexo sin valor en la T10 para su clave (destino + tipo)",
+         "Garaje sencillo sin estrato en ZHF que no es residencial (11-16) ni comercial "
+         "(21-22): la T12 no tiene regla",
          "Parqueadero sin valor en la T12"],
         default="Tabla asignada sin valor para su comuna o puntaje"), index=d.index)
 
@@ -56,7 +65,7 @@ def motivo(d: pd.DataFrame) -> pd.Series:
 
 
 def generar_reporte_post(df_liq: pd.DataFrame,
-                         output_path: str = "./output/post_inconsistencias/") -> str:
+                         output_path: str = "./output/results/INCONSISTENCIAS/POST/") -> str:
     """Construcciones en $ 0 despues de liquidar, con motivo, urbano y rural."""
     valor = pd.to_numeric(df_liq.get("VM2"), errors="coerce").fillna(0)
     if "LIQ_PARQUEADERO" in df_liq.columns:

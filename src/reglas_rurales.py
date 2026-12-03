@@ -1,6 +1,6 @@
 """Liquidacion rural: que columna de las tablas de valor se aplica en lo rural.
 
-La entrega (input/tablas/input/rural/AAAAMMDD_Construcciones_rurales_por_uso_ZHF.xlsx,
+La entrega (input/tablas_de valor/input/rural/AAAAMMDD_Construcciones_rurales_por_uso_ZHF.xlsx,
 hoja CONTEO) no trae valores nuevos: para cada uso LADM y cada "uso de la ZHF
 rural" -los 2 ultimos digitos de la ZHF de 12 digitos- dice que columna de las
 tablas URBANAS se aplica. P.ej. Vivienda_Hasta_3_Pisos con ZHF terminada en 12
@@ -9,7 +9,7 @@ tablas URBANAS se aplica. P.ej. Vivienda_Hasta_3_Pisos con ZHF terminada en 12
 Lo usa Liquidacion_tablas.py cuando LIQUIDAR_RURAL = True. Corrido solo,
     python src/reglas_rurales.py
 valida la entrega contra el consolidado de tablas y contra la base, sin tocar
-la liquidacion, y deja el reporte en results/RURAL/.
+la liquidacion, y deja el reporte en output/results/RURAL/.
 """
 import os
 import re
@@ -26,7 +26,7 @@ if str(RAIZ / "src") not in sys.path:
 
 import insumos  # noqa: E402
 
-CARPETA = RAIZ / "input" / "tablas" / "input" / "rural"
+CARPETA = RAIZ / "input" / "tablas_de valor" / "input" / "rural"
 PATRON = "*_Construcciones_rurales_por_uso_ZHF.xlsx"
 COMUNAS_RURALES = insumos.COMUNAS_RURALES
 
@@ -480,7 +480,7 @@ def validar(ruta_liq=None, salida=None) -> Path:
            .size().rename("CONSTRUCCIONES").reset_index()
            .sort_values("CONSTRUCCIONES", ascending=False))
 
-    salida = Path(salida or RAIZ / "results" / "RURAL" /
+    salida = Path(salida or RAIZ / "output" / "results" / "RURAL" /
                   f"VALIDACION_RURAL_{date.today():%Y%m%d}.xlsx")
     salida.parent.mkdir(parents=True, exist_ok=True)
     leeme = pd.DataFrame({"LEEME": [
@@ -515,7 +515,7 @@ def validar(ruta_liq=None, salida=None) -> Path:
 
 if __name__ == "__main__":
     # --limpiar: solo arma el insumo limpio desde la entrega mas reciente.
-    # Sin argumentos: valida las reglas contra la base (results/RURAL/).
+    # Sin argumentos: valida las reglas contra la base (output/results/RURAL/).
     if "--limpiar" in sys.argv:
         limpiar()
     else:

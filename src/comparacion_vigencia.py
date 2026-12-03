@@ -52,7 +52,7 @@ def _png_tamano(ruta: str) -> tuple[int, int]:
     return int.from_bytes(cab[16:20], "big"), int.from_bytes(cab[20:24], "big")
 
 try:  # pragma: no cover
-    from perf import crono
+    from control import crono
 except Exception:  # pragma: no cover
     class _CronoDummy:
         def inicio(self, *a, **k): pass
@@ -82,7 +82,7 @@ if os.environ.get("PRELIQ_CARPETA_VERSION"):
 CONFIG = {
     "version_tablas": VERSION_TABLAS,
     "parquet_liquidacion": str(CARPETA_VERSION / "LIQUIDACION_TABLAS.parquet"),
-    "carpeta_results": str(RAIZ / "results" / "COMPARACION_VIGENCIA"),
+    "carpeta_results": str(RAIZ / "output" / "results" / "COMPARACION_VIGENCIA"),
     "parquet_detalle": str(CARPETA_VERSION / "COMPARACION_VIGENCIA_DETALLE.parquet"),
     # El mismo detalle sin identificadores, que es lo que lee app_vigencias.py
     # y lo unico de output/ que se versiona (ver .gitignore).
@@ -480,7 +480,7 @@ COLUMNAS_ANEXOS = ["TABLA_ORIGEN", "COMUNA", "USO_LADM", "DESTINOCONS",
 TABLAS_ANEXOS = ("T10_ANEXOS", "T12_PARQUEADEROS")
 
 
-IDS_ANEXOS = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL"]
+IDS_ANEXOS = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID"]
 
 
 def anexos_y_parqueaderos(df_liq: pd.DataFrame | None = None,
@@ -1440,6 +1440,7 @@ DICCIONARIO_DETALLE = [
      "regla aprobada el 27/11/2026: institucionales en ZHF residencial de las 5C nuevas "
      "(07, 14, 15, 20, 21; tipologia 011-016) y de lo rural (uso de la ZHF 11-16). "
      "TABLA_ORIGEN sigue institucional y TABLA_VALOR es la columna residencial"),
+    ("CONSTRUCCION_ID", "Identificador de la construccion", "ID_PREDIO + tipo (C convencional, A anexo) + consecutivo"),
     ("CORREGIMIENTO", "Solo rural: nombre del corregimiento",
      "51 Navarro ... 65 Golondrinas (reglas_rurales.CORREGIMIENTOS). Vacia en lo urbano"),
     ("ZONA", "URBANO (comunas 01 a 22) o RURAL (corregimientos 51 a 65)",
@@ -1625,7 +1626,7 @@ DICCIONARIO_DETALLE = [
 
 
 COLUMNAS_EXCEL_DETALLE = [
-    "ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "N_CONST_PREDIO",
+    "ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "N_CONST_PREDIO",
     "COMUNA", "CORREGIMIENTO", "ZONA", "ESTRPRED", "USO_LADM", "CONDICION",
     "GRUPO_COMUNAS", "TABLA_ORIGEN", "TABLA_VALOR", "INST_LIQ_RESIDENCIAL",
     # Lo que quedo en $ 0 tambien va al Excel, marcado: no entra a la app ni a

@@ -1550,7 +1550,7 @@ def detalle_modelo_excel(df_const_liq, ruta=None, fecha=None):
 
     fecha = fecha or datetime.now().strftime('%Y%m%d')
     if ruta is None:
-        ruta = os.path.join('./results/COMPARACION_VIGENCIA',
+        ruta = os.path.join('./output/results/COMPARACION_VIGENCIA',
                             f'DETALLE_LIQUIDADOS_MODELO_{fecha}.xlsx')
     os.makedirs(os.path.dirname(ruta) or '.', exist_ok=True)
     if os.path.exists(ruta):
@@ -2346,7 +2346,7 @@ def _escribe(d, grupo, ruta):
     return ruta
 
 
-def hoja_modelos(fecha=None, df_const=None, carpeta='./results'):
+def hoja_modelos(fecha=None, df_const=None, carpeta='./output/results'):
     """
     Los dos Excel: uno por actualizacion, con sus analisis de afectados.
     """

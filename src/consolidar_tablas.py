@@ -20,12 +20,12 @@ from openpyxl.utils import get_column_letter
 
 RAIZ = Path(os.environ.get("PRELIQ_RAIZ") or Path(__file__).resolve().parent.parent)
 # Version de las tablas con que se liquida: cada una tiene su carpeta en
-# input/tablas/input/ (V1, V2...) con su Consolidado_<fecha>.xlsx. Para volver a
+# input/tablas_de valor/input/ (V1, V2...) con su Consolidado_<fecha>.xlsx. Para volver a
 # una version anterior basta con cambiar esta linea, o correr con la variable
 # de entorno VERSION_TABLAS (p. ej. VERSION_TABLAS=V1 python src/main.py).
 VERSION_TABLAS = os.environ.get("VERSION_TABLAS", "V2").strip().upper()
-CARPETA_ENTRADA = RAIZ / "input" / "tablas" / "input" / VERSION_TABLAS
-CARPETA_SALIDA = RAIZ / "input" / "tablas" / "output"
+CARPETA_ENTRADA = RAIZ / "input" / "tablas_de valor" / "input" / VERSION_TABLAS
+CARPETA_SALIDA = RAIZ / "input" / "tablas_de valor" / "output"
 
 HOJAS_NC = [
     'NO_CONVENCIONAL_10C',
@@ -765,7 +765,7 @@ def consolidar_tablas(ruta_entrada=None, ruta_salida=None) -> str:
     Arma el consolidado que lee la liquidacion y devuelve su ruta.
 
     Sin argumentos toma el Consolidado_<fecha>.xlsx mas reciente de
-    input/tablas/input/ y escribe en input/tablas/output/.
+    input/tablas_de valor/input/ y escribe en input/tablas_de valor/output/.
     """
     # El reporte y la paleta son estado de modulo: se limpian por corrida para
     # que llamar dos veces no duplique las alertas.
@@ -899,7 +899,7 @@ def escribir_por_version(fecha: str):
       NO_CONVENCIONALES_Vn     los anexos, con la misma regla.
 
     Se rehace en cada consolidacion leyendo los Tablas_Valor_Consolidado_<V>
-    de input/tablas/output. El consolidado que se liquida sigue siendo el
+    de input/tablas_de valor/output. El consolidado que se liquida sigue siendo el
     completo; este nombre NO empieza por Tablas_Valor_Consolidado_, que es lo
     que busca tabla_valor_vigente().
     """

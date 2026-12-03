@@ -2,6 +2,7 @@ import time
 import os
 import pandas as pd
 from datetime import datetime
+import json
 from tqdm import tqdm  # ✅ Barra de progreso
 
 # Importar funciones modulares
@@ -10,20 +11,40 @@ from consolidar_tablas import (consolidar_tablas, consolidado_necesita_actualiza
 from tabla_construccion import procesar_construcciones, cruces_const_predio, leer_cambios
 from Liquidacion_tablas import tablas_liquidacion
 from comparacion_vigencia import comparacion_vigencia
-from perf import crono  # ⏱️ medición de tiempos
-from control_filas import control
+from control import crono, control  # tiempos y control de filas
 
 
-# ---------------------------------------------------------------------------
-# Por defecto se liquida SOLO la vigencia actual y sale lo de la comparacion:
-# los parquets que lee la app y el Excel de detalle.
-#
-# Las reglas de 2024 y 2025 sobre esta misma base (output/ESCENARIOS.parquet)
-# son de la preliquidacion completa y agregan varios minutos. Se piden por
-# argumento:
-#
-#     python src/main.py --todas
-# ---------------------------------------------------------------------------
+
+# Barra de progreso en SEGUNDOS: cada paso avanza lo que tardo en la ultima
+# corrida (output/tiempos_pasos.json), asi la barra y el "faltan" reflejan el
+# tiempo real y no "1 de 6 pasos" (el paso 2 solo es casi la mitad). Mientras
+# no haya una corrida guardada se usan los tiempos tipicos de noviembre 2026.
+RUTA_TIEMPOS = os.path.join(".", "output", "tiempos_pasos.json")
+TIEMPOS_TIPICOS = {"0": 1, "1": 10, "2": 95, "3": 45, "4": 90, "6": 75}
+NOMBRE_PASO = {"0": "Paso 0 · tablas de valor", "1": "Paso 1 · cargar insumos",
+               "2": "Paso 2 · homologar y pre", "3": "Paso 3 · liquidar tablas",
+               "4": "Paso 4 · guardar y post", "6": "Paso 6 · comparar con 2026"}
+
+
+def _tiempos_estimados():
+    """Segundos por paso de la ultima corrida, o los tipicos."""
+    try:
+        with open(RUTA_TIEMPOS, encoding="utf-8") as f:
+            guardados = json.load(f)
+        return {k: max(float(guardados["pasos"].get(k, v)), 1.0)
+                for k, v in TIEMPOS_TIPICOS.items()}, guardados.get("fecha", "")
+    except Exception:
+        return dict(TIEMPOS_TIPICOS), ""
+
+
+def _guardar_tiempos(reales):
+    if set(reales) >= set(TIEMPOS_TIPICOS):
+        os.makedirs(os.path.dirname(RUTA_TIEMPOS), exist_ok=True)
+        with open(RUTA_TIEMPOS, "w", encoding="utf-8") as f:
+            json.dump({"fecha": datetime.now().strftime("%Y-%m-%d %H:%M"), "pasos": reales},
+                      f, indent=2)
+
+
 def main(liquidar_otras=None):
     if liquidar_otras is None:
         import sys as _sys
@@ -46,11 +67,26 @@ def main(liquidar_otras=None):
     print("="*60 + "\n")
     
     os.makedirs('./output', exist_ok=True)
-    os.makedirs('./results', exist_ok=True)
+    os.makedirs('./output/results', exist_ok=True)
 
     
-    with tqdm(total=len(pasos), desc="Progreso general", ncols=100, 
-              bar_format="{l_bar}{bar} | {n_fmt}/{total_fmt} pasos") as pbar:
+    estimado, de_cuando = _tiempos_estimados()
+    total_est = sum(estimado.values())
+    print(f"⏳ Tiempo estimado: ~{total_est / 60:.1f} min "
+          + (f"(según la corrida del {de_cuando})" if de_cuando else "(tiempos típicos)"))
+    reales = {}
+    marca_paso = [time.time()]
+
+    def avanza(paso):
+        """Cierra el paso: guarda su tiempo real y mueve la barra lo estimado."""
+        reales[paso] = round(time.time() - marca_paso[0], 1)
+        marca_paso[0] = time.time()
+        pbar.update(estimado[paso])
+        siguiente = [k for k in NOMBRE_PASO if k not in reales]
+        pbar.set_description(NOMBRE_PASO[siguiente[0]] if siguiente else "Liquidación lista")
+
+    with tqdm(total=round(total_est), desc=NOMBRE_PASO["0"], unit="s", ncols=110,
+              bar_format="{desc:<28} {percentage:3.0f}%|{bar}| {elapsed} · faltan ~{remaining}") as pbar:
         
         print(f"\n{'='*60}")
         print(f"=== PASO 0: {pasos[0]} ===")
@@ -72,7 +108,7 @@ def main(liquidar_otras=None):
             if vigente is None:
                 raise
             print(f"   Se sigue con el consolidado que ya estaba: {vigente.name}")
-        pbar.update(1)
+        avanza("0")
         crono.marca("PASO 0: consolidar tablas")  # ⏱️
 
         print(f"\n{'='*60}")
@@ -92,7 +128,7 @@ def main(liquidar_otras=None):
             control.marca("entrada (insumos)", convencionales=df_conv,
                           no_convencionales=df_noconv)
 
-            pbar.update(1)
+            avanza("1")
             crono.marca("PASO 1: procesar_construcciones")  # ⏱️
         except Exception as e:
             print(f"❌ Error en generación de construcciones: {str(e)}")
@@ -109,7 +145,7 @@ def main(liquidar_otras=None):
             print(f"   - Construcciones-Predio: {len(df_const_predio_final):,}")
             print(f"   - Predios únicos: {df_const_predio_final['ID_PREDIO'].nunique():,}")
 
-            pbar.update(1)
+            avanza("2")
             crono.marca("PASO 2: cruces_const_predio (homologacion+uso)")  # ⏱️
         except Exception as e:
             print(f"❌ Error en cruces: {str(e)}")
@@ -125,7 +161,7 @@ def main(liquidar_otras=None):
             print(f"   - Registros liquidados: {len(df_liquidacion):,}")
             print(f"   - Predios con liquidación: {df_liquidacion['ID_PREDIO'].nunique():,}")
 
-            pbar.update(1)
+            avanza("3")
             crono.marca("PASO 3: tablas_liquidacion (cola, ver 3.x)")  # ⏱️
         except Exception as e:
             print(f"❌ Error en tablas de liquidación: {str(e)}")
@@ -157,7 +193,7 @@ def main(liquidar_otras=None):
             except Exception as e:
                 print(f"⚠️ No se pudo generar el reporte de post-inconsistencias: {e}")
 
-            pbar.update(1)
+            avanza("4")
             crono.marca("PASO 4: guardar parquet")  # ⏱️
         except Exception as e:
             print(f"❌ Error al guardar resultados intermedios: {str(e)}")
@@ -170,12 +206,12 @@ def main(liquidar_otras=None):
         archivo_comparacion = None
         try:
             df_comparacion = comparacion_vigencia(df_liquidacion)
-            archivo_comparacion = (f'./results/COMPARACION_VIGENCIA/'
+            archivo_comparacion = (f'./output/results/COMPARACION_VIGENCIA/'
                                    f'DETALLE_LIQUIDADOS_{CONFIG_VIG["version_tablas"]}_{fecha_actual}.xlsx')
             print(f"✅ Comparación contra la vigencia 2026 generada")
             print(f"   - Construcciones comparadas: {len(df_comparacion):,}")
 
-            pbar.update(1)
+            avanza("6")
             crono.marca("PASO 6: comparacion_vigencia")  # ⏱️
         except Exception as e:
             print(f"⚠️ La comparación con la vigencia no se pudo generar: {str(e)}")
@@ -194,6 +230,26 @@ def main(liquidar_otras=None):
             except Exception as e:
                 print(f"⚠️ Los escenarios no se pudieron generar: {str(e)}")
                 print("   (la liquidación actual SÍ quedó guardada)")
+
+        # PASO 8 (se prende con ACTIVO en aprobacion_liquidacion.py): aprobar
+        # la liquidacion contra la tanda mas reciente de Sistemas.
+        import aprobacion_liquidacion
+        if aprobacion_liquidacion.ACTIVO:
+            print(f"\n{'='*60}")
+            print("=== PASO 8: Aprobación contra la tanda de Sistemas ===")
+            print(f"{'='*60}")
+            try:
+                aprobacion_liquidacion.aprobar_tanda()
+                crono.marca("PASO 8: aprobacion")  # ⏱️
+            except Exception as e:
+                print(f"⚠️ La aprobación no se pudo generar: {str(e)}")
+                print("   (la liquidación SÍ quedó guardada; puede reintentar solo la")
+                print("    aprobación con: python src/aprobacion_liquidacion.py)")
+        else:
+            print("\n   Aprobación contra Sistemas: APAGADA "
+                  "(ACTIVO en src/aprobacion_liquidacion.py)")
+
+    _guardar_tiempos(reales)
 
     # ============================================================
     # RESUMEN FINAL
@@ -214,10 +270,8 @@ def main(liquidar_otras=None):
     # modificacion se imprime lo que ESTA corrida escribio, y la lista no se
     # puede volver a desactualizar cuando se prenda o apague un paso.
     carpetas_salida = [
-        './input/tablas/output',            # PASO 0
-        './output',                         # parquets y reportes
-        './results/LIQUIDACION_TABLAS',     # diagnosticos de tabla
-        './results/COMPARACION_VIGENCIA',   # entregable de la comparacion
+        './input/tablas_de valor/output',   # PASO 0
+        './output',                         # parquets, y output/results/ con los entregables
     ]
     generados = []
     for carpeta in carpetas_salida:

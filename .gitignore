@@ -55,6 +55,9 @@
 !/output/versiones/*/EJERCICIO_INSTITUCIONAL_RESIDENCIAL.parquet
 # Que tablas de valor se entregaron en cada version: solo nombres y X.
 !/output/versiones/TABLAS_POR_VERSION.parquet
+# Limites de comunas y corregimientos para el mapa de la app (solo poligonos
+# y nombres; sale de MODELOS/MAPA/divi_politica, simplificado a 15 m).
+!/output/LIMITES_COMUNAS_CORREGIMIENTOS.geojson
 
 
 # Basura de Python que vive dentro de src/

@@ -77,9 +77,9 @@ Cada versión de tablas deja sus salidas en su propia carpeta,
 | `output/versiones/<V>/COMPARACION_VIGENCIA_PUBLICO.parquet` | La misma, anónima, por construcción: la lee la app |
 | `output/versiones/<V>/COMPARACION_VIGENCIA_PUBLICO_PREDIO.parquet` | La misma, anónima, por predio: la lee la app |
 | `output/todas_las_construcciones.parquet` | La base de entrada ya cruzada |
-| `input/tablas/output/Tablas_Valor_Consolidado_<V>_<fecha>.xlsx` | Las tablas de valor consolidadas |
-| `results/HOMOLOGACION/HOMOLOGACION_Y_TABLAS_DE_VALOR_<V>_<fecha>.xlsx` | El consolidado más la hoja USOS |
-| `results/COMPARACION_VIGENCIA/DETALLE_LIQUIDADOS_<V>_<fecha>.xlsx` | El detalle en Excel; lo escribe `exportar_detalle.py` |
+| `input/tablas_de valor/output/Tablas_Valor_Consolidado_<V>_<fecha>.xlsx` | Las tablas de valor consolidadas |
+| `output/results/REGLAS_LIQUIDACION/HOMOLOGACION_Y_TABLAS_DE_VALOR_<V>_<fecha>.xlsx` | El consolidado más la hoja USOS |
+| `output/results/COMPARACION_VIGENCIA/DETALLE_LIQUIDADOS_<V>_<fecha>.xlsx` | El detalle en Excel; lo escribe `exportar_detalle.py` |
 
 `exportar_detalle.py` no vuelve a liquidar: pasa a Excel el
 `COMPARACION_VIGENCIA_DETALLE.parquet` de la última corrida, y al arrancar

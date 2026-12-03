@@ -25,7 +25,7 @@ import pandas as pd
 
 RAIZ = Path(os.environ.get("PRELIQ_RAIZ") or Path(__file__).resolve().parent.parent)
 CARPETA_VERSIONES = RAIZ / "output" / "versiones"
-CARPETA_SALIDA = RAIZ / "results" / "COMPARACION_VERSIONES"
+CARPETA_SALIDA = RAIZ / "output" / "results" / "COMPARACION_VERSIONES"
 NOMBRE_DETALLE = "COMPARACION_VIGENCIA_DETALLE.parquet"
 
 LLAVE = ["ID_PREDIO", "CONSTRUCCION_ID"]

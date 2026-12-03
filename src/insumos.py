@@ -22,6 +22,13 @@ def _tiene(cols, *nombres):
     return set(nombres) <= set(cols)
 
 
+def es_cambios_reconocimiento(nombre: str) -> bool:
+    """El archivo de cambios de Reconocimiento (uso, puntaje, area) se conoce
+    por el nombre: sus columnas se parecen a las de Cartografia."""
+    n = nombre.lower()
+    return "uso_puntaje" in n or "reconocimiento" in n
+
+
 INSUMOS = [
     ("predio_zhf", "Predios con ZHF de la vigencia", True,
      "La base de la corrida: predio, ZHF, estrato, condicion",
@@ -32,10 +39,16 @@ INSUMOS = [
     ("construcciones_noconv", "Construcciones no convencionales (anexos)", True,
      "Los anexos (T10)",
      lambda n, c: _tiene(c, "ID_PREDIO", "DESTANEX", "TIPOANEXO", "ACONANEX") and "DESTINOCONS" not in c),
-    ("cambios_fisicos", "Cambios fisicos (caracteristicas_unidad)", False,
+    ("cambios_fisicos", "Cambios fisicos de Cartografia (caracteristicas_unidad)", False,
      "Predios con cambio fisico: se borran sus construcciones y se ponen las del archivo",
-     lambda n, c: "caracteristicas_unidad" in n
-     or _tiene([x.upper() for x in c], "ID_PREDIO", "TIPO_UNIDAD_CONSTRUCCION", "USO_LADM")),
+     lambda n, c: not es_cambios_reconocimiento(n) and (
+         "caracteristicas_unidad" in n
+         or _tiene([x.upper() for x in c], "ID_PREDIO", "TIPO_UNIDAD_CONSTRUCCION", "USO_LADM"))),
+    ("cambios_reconocimiento", "Cambios de Reconocimiento (uso, puntaje, area)", False,
+     "Corrige uso, puntaje, area, pisos y ano de construcciones que ya estan (cruce por "
+     "ID_PREDIO + area)",
+     lambda n, c: es_cambios_reconocimiento(n)
+     and _tiene([x.upper() for x in c], "ID_PREDIO", "ACONCONS")),
     ("predio_anterior", "Predios de la entrega anterior", False,
      "ZHF_ANTERIOR (cambio de tipologia) y la ZHF con que leen los modelos",
      lambda n, c: re.search(r"export_predio_\d{8}", n) is not None
@@ -61,7 +74,7 @@ PARA_MODELOS = ["zhg"]
 # actual, el cambio de tipologia sale en cero sin que nada avise.
 DISTINTOS = [("predio_zhf", "predio_anterior"),
              ("construcciones_conv", "construcciones_noconv")]
-EXTENSIONES = {".parquet", ".txt", ".csv"}
+EXTENSIONES = {".parquet", ".txt", ".csv", ".xlsx"}
 
 COMUNAS_URBANAS = [f"{i:02d}" for i in range(1, 23)]
 COMUNAS_RURALES = [f"{i:02d}" for i in range(51, 66)]
@@ -101,12 +114,12 @@ def comunas():
 # Cada vigencia se liquida con las reglas del ejercicio que la produjo: el
 # ejercicio 2024 produjo la vigencia 2025, el 2025 la 2026 y la propuesta
 # actual la 2027. Las tablas de 2024 y 2025 estan dentro de su codigo; las de
-# 2027 se eligen por version en input/tablas/input/.
+# 2027 se eligen por version en input/tablas_de valor/input/.
 VIGENCIAS = {
     # 2027 todavia no tiene modelos: lo que va por modelo queda en 0 y la
     # casilla no se puede prender (usaria las familias 2024/2025).
     2027: {"etiqueta": "2027 - propuesta actual", "reglas": "Liquidacion_tablas.py",
-           "tablas": "por version (input/tablas/input)", "modelos": None},
+           "tablas": "por version (input/tablas_de valor/input)", "modelos": None},
     2026: {"etiqueta": "2026 - reglas del ejercicio 2025", "reglas": "Liquidacion_tablas_2025.py",
            "tablas": "las del ejercicio 2025 (en el codigo)", "modelos": "models"},
     2025: {"etiqueta": "2025 - reglas del ejercicio 2024", "reglas": "Liquidacion_tablas_2024.py",
@@ -163,6 +176,14 @@ def columnas(path: Path) -> list:
     if path.suffix.lower() == ".parquet":
         import pyarrow.parquet as pq
         return pq.ParquetFile(path).schema_arrow.names
+    if path.suffix.lower() == ".xlsx":
+        import openpyxl
+        wb = openpyxl.load_workbook(path, read_only=True)
+        try:
+            fila = next(wb.worksheets[0].iter_rows(max_row=1, values_only=True), ())
+        finally:
+            wb.close()
+        return [str(x).strip() for x in fila if x is not None]
     with open(path, encoding="latin-1") as fh:
         linea = fh.readline()
     sep = "|" if "|" in linea else ("\t" if "\t" in linea else ",")
@@ -183,6 +204,10 @@ def detectar(carpeta) -> dict:
         for a in archivos:
             p = Path(actual) / a
             if p.suffix.lower() not in EXTENSIONES or a.startswith("~$"):
+                continue
+            # Excel solo para los cambios de Reconocimiento (llegan asi); los
+            # demas insumos se leen como parquet o texto.
+            if p.suffix.lower() == ".xlsx" and not es_cambios_reconocimiento(a):
                 continue
             try:
                 cols = columnas(p)
