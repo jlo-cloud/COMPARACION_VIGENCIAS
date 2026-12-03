@@ -67,7 +67,8 @@ def universo(ruta_predio: str, comunas=None) -> pd.DataFrame:
 
 LEER = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "CONSTRUCCION_ID", "ID_CONSTRUCCION",
         "CONCONS", "CONSANEX", "TABLA_ORIGEN", "AREA_CONST", "VM2", "LIQ_PARQUEADERO", "VTER",
-        "VANEXO", "AVALPRED", "DESTINOCONS", "DESTANEX", "USO_LADM", "VALORCONS", "VALOANEX"]
+        "VANEXO", "AVALPRED", "DESTINOCONS", "DESTANEX", "USO_LADM", "VALORCONS", "VALOANEX",
+        "ESTRPRED"]
 
 
 def construcciones(ruta_liquidacion: str) -> pd.DataFrame:

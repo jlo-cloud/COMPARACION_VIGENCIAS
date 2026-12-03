@@ -6,7 +6,16 @@ Regla:  |avaluo liquidado - AVALPRED del export| < $1.000  ->  APROBADO
         cualquier otra cosa                                ->  NO APROBADO
 
 Tambien queda NO APROBADO el predio que no esta en el export y el que no se
-liquido (excluido por pre-inconsistencias). MOTIVO dice en que componente esta
+liquido (excluido por pre-inconsistencias). Y, con VALIDACIONES_BLOQUEAN, el
+que cuadra pero falla una validacion (las reglas del aprobador 2025):
+  - no se liquidaron todas las construcciones (alguna quedo en $0)
+  - mejora con terreno: la mejora (condicion 2, o 5 que no termina en 1) no
+    lleva terreno
+  - terreno en $0 en un predio que no es mejora ni PH (condicion 8 o 9)
+Cada predio lleva ademas su perfil: TIPO_PREDIO (SOLO TERRENO, ESPECIAL,
+PARQUEADERO Y MODELO, PARQUEADERO, MODELO, TABLA DE VALOR), MEJORA,
+REQUIERE_ESTRATO (residencial con estrato 0) y la variacion contra el avaluo
+vigente (VAR_AVALUO, RANGO_VARIACION). MOTIVO dice en que componente esta
 la diferencia (terreno, construcciones, anexos) y si el predio tiene
 construcciones sin valor (modelo, especial, sin tabla, anexo sin valor).
 
@@ -53,17 +62,24 @@ import pandas as pd
 ACTIVO = False
 
 TOLERANCIA = 1_000          # pesos
+# Con True, un predio que cuadra con Sistemas igual queda NO APROBADO si falla
+# una validacion: construcciones sin liquidar, mejora con terreno o terreno en
+# $0 (predio que no es mejora ni PH). Con False solo quedan anotadas.
+VALIDACIONES_BLOQUEAN = True
 RAIZ = Path(__file__).resolve().parent.parent
 CARPETA_SALIDA = RAIZ / "output" / "results" / "APROBACION_LIQUIDACION"
 
 # El orden de las columnas del detalle por predio (las que existan).
-COLUMNAS = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "CASO", "ESTADO", "MOTIVO",
+COLUMNAS = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "CONDICION", "CASO", "TIPO_PREDIO",
+            "ESTADO", "MOTIVO", "VALIDACIONES",
             "AVALUO_LIQ", "AVALPRED_SISTEMAS", "DIFERENCIA",
             "TERRENO_LIQ", "VTER_SISTEMAS", "DIF_TERRENO",
             "CONSTRUCCIONES_LIQ", "VCONST_SISTEMAS", "DIF_CONSTRUCCIONES",
             "ANEXOS_LIQ", "VANEXO_SISTEMAS", "DIF_ANEXOS",
             "ORIGEN_TERRENO", "N_CONSTRUCCIONES", "SIN_VALOR_MODELO", "SIN_VALOR_ESPECIAL",
-            "SIN_VALOR_SIN_TABLA", "SIN_VALOR_ANEXO", "SIN_VALOR_TABLA", "AVALPRED_BASE"]
+            "SIN_VALOR_SIN_TABLA", "SIN_VALOR_ANEXO", "SIN_VALOR_TABLA",
+            "MEJORA", "PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL", "ESTRPRED",
+            "REQUIERE_ESTRATO", "AVALPRED_BASE", "VAR_AVALUO", "RANGO_VARIACION"]
 PESOS = {"AVALUO_LIQ", "AVALPRED_SISTEMAS", "DIFERENCIA", "TERRENO_LIQ", "VTER_SISTEMAS",
          "DIF_TERRENO", "CONSTRUCCIONES_LIQ", "VCONST_SISTEMAS", "DIF_CONSTRUCCIONES", "ANEXOS_LIQ",
          "VANEXO_SISTEMAS", "DIF_ANEXOS", "AVALPRED_BASE", "VALOR_CAT_LIQ", "VALOR_SISTEMAS",
@@ -162,19 +178,113 @@ def leer_export(ruta) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
+# Perfil del predio y validaciones (las reglas del aprobador 2025)
+# ---------------------------------------------------------------------------
+def perfil_predios(d: pd.DataFrame) -> pd.DataFrame:
+    """Por predio, de sus construcciones: si tiene parqueaderos, modelos,
+    especiales o usos residenciales, y su estrato."""
+    destino = (d["DESTINOCONS"].astype(str).str.strip()
+               .str.replace(r"\.0$", "", regex=True).str.zfill(3))
+    tabla = d["TABLA_ORIGEN"].astype(str)
+    uso = d["USO_LADM"].astype(str) if "USO_LADM" in d.columns else pd.Series("", index=d.index)
+    x = pd.DataFrame({
+        "ID_PREDIO": d["ID_PREDIO"],
+        "PARQUEADERO": destino.isin(["007", "008", "036", "037"]) & ~d["ES_ANEXO"],
+        "MODELO": tabla.eq("MODELO"),
+        "ESPECIAL": tabla.isin(["ESPECIALES", "ESPECIAL"]),
+        "RESIDENCIAL": tabla.str.startswith(("T1_RESIDENCIAL", "T2_EDIFICIOS"))
+                       | uso.str.startswith(("Apartamentos", "Vivienda")),
+    })
+    g = x.groupby("ID_PREDIO", sort=False)
+    f = g[["PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL"]].any()
+    if "ESTRPRED" in d.columns:
+        f["ESTRPRED"] = pd.to_numeric(d.groupby("ID_PREDIO", sort=False)["ESTRPRED"].first(),
+                                      errors="coerce").fillna(0).astype(int)
+    return f.reset_index()
+
+
+def _tipo_predio(t: pd.DataFrame) -> pd.Series:
+    return pd.Series(np.select(
+        [t["CASO"].eq("SOLO TERRENO"),
+         t["ESPECIAL"],
+         t["PARQUEADERO"] & t["MODELO"],
+         t["PARQUEADERO"],
+         t["MODELO"]],
+        ["SOLO TERRENO", "ESPECIAL", "PARQUEADERO Y MODELO", "PARQUEADERO", "MODELO"],
+        default="TABLA DE VALOR"), index=t.index)
+
+
+def _rango_variacion(v: pd.Series) -> pd.Series:
+    return pd.Series(np.select(
+        [v.isna(), v < 0, v <= 1, v <= 3],
+        ["SIN AVALUO ANTERIOR", "MENOR QUE 0%", "ENTRE 0% Y 100%", "ENTRE 100% Y 300%"],
+        default="MAYOR QUE 300%"), index=v.index)
+
+
+def validaciones(t: pd.DataFrame) -> list:
+    """Las reglas del terreno que, aunque el valor cuadre con Sistemas, no
+    dejan aprobar el predio (con VALIDACIONES_BLOQUEAN). Cada una:
+    (mascara, motivo). La otra regla, construcciones sin liquidar, sale de
+    las columnas SIN_VALOR_*."""
+    hay = t["_merge"].eq("both")
+    vter_sis = (num(t["VTER_SISTEMAS"]) if "VTER_SISTEMAS" in t.columns
+                else pd.Series(np.nan, index=t.index))
+    nph = ~t["CONDICION"].isin(["8", "9"])         # PH y condominio pueden ir sin terreno
+    return [
+        (hay & t["MEJORA"] & ((num(t["TERRENO_LIQ"]) > 0) | (vter_sis > 0)),
+         "mejora con terreno (la mejora no lleva terreno)"),
+        (hay & ~t["MEJORA"] & nph & ((num(t["TERRENO_LIQ"]) == 0) | (vter_sis == 0)),
+         "terreno en $0 (predio que no es mejora ni PH)"),
+    ]
+
+
+SIN_VALOR = ["SIN_VALOR_MODELO", "SIN_VALOR_ESPECIAL", "SIN_VALOR_SIN_TABLA", "SIN_VALOR_ANEXO",
+             "SIN_VALOR_TABLA"]
+
+
+# ---------------------------------------------------------------------------
 # Aprobacion por predio
 # ---------------------------------------------------------------------------
-def aprobar(p: pd.DataFrame, e: pd.DataFrame) -> pd.DataFrame:
-    """p: avaluo por predio (avaluo_liquidacion.avaluo_predios); e: leer_export.
-    Devuelve p con lo de Sistemas pegado, DIFERENCIA, ESTADO y MOTIVO."""
+def aprobar(p: pd.DataFrame, e: pd.DataFrame, perfil: pd.DataFrame = None) -> pd.DataFrame:
+    """p: avaluo por predio (avaluo_liquidacion.avaluo_predios); e: leer_export;
+    perfil: perfil_predios(construcciones). Devuelve p con lo de Sistemas
+    pegado, DIFERENCIA, ESTADO, MOTIVO, VALIDACIONES y el perfil del predio."""
     # Solo los predios de la corrida (sus comunas): el resto del export no se juzga.
     e = e[e["ID_PREDIO"].isin(p["ID_PREDIO"])]
     t = p.merge(e, on="ID_PREDIO", how="left", indicator=True)
     t["_merge"] = t["_merge"].astype(str)
     t.loc[t["AVALUO_LIQ"].isna(), "_merge"] = "right_only"
+
+    # Perfil del predio (las marcas del aprobador 2025).
+    banderas = ["PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL"]
+    if perfil is not None:
+        t = t.merge(perfil, on="ID_PREDIO", how="left")
+    for c in banderas:
+        t[c] = t[c].fillna(False).astype(bool) if c in t.columns else False
+    npn = t["NUMERO_PREDIAL_NACIONAL"].astype(str).str.strip()
+    t["CONDICION"] = npn.str[21:22]
+    # Mejora: condicion 2, o condicion 5 cuyo numero no termina en 1.
+    t["MEJORA"] = t["CONDICION"].eq("2") | (t["CONDICION"].eq("5") & npn.str[-1:].ne("1"))
+    t["TIPO_PREDIO"] = _tipo_predio(t)
+    estrato = t["ESTRPRED"] if "ESTRPRED" in t.columns else pd.Series(np.nan, index=t.index)
+    t["REQUIERE_ESTRATO"] = np.where(t["RESIDENCIAL"] & estrato.eq(0), "SI", "NO")
+    base = pd.to_numeric(t["AVALPRED_BASE"], errors="coerce")
+    t["VAR_AVALUO"] = (num(t["AVALUO_LIQ"]) / base.where(base > 0) - 1).where(t["AVALUO_LIQ"].notna())
+    t["RANGO_VARIACION"] = np.where(t["AVALUO_LIQ"].isna(), "SIN LIQUIDAR", _rango_variacion(t["VAR_AVALUO"]))
+
+    # Validaciones: construcciones sin liquidar y reglas del terreno.
+    sin_valor = sum(t[c].fillna(0) for c in SIN_VALOR) > 0
+    reglas = validaciones(t)
+    falla = sin_valor & t["_merge"].eq("both")
+    v = pd.Series("", index=t.index)
+    for mask, texto in [(falla, "no se liquidaron todas las construcciones")] + reglas:
+        v = v.where(~mask, v + np.where(v.eq(""), "", "; ") + texto)
+        falla = falla | mask
+    t["VALIDACIONES"] = v
+
     t["DIFERENCIA"] = (num(t["AVALUO_LIQ"]) - num(t["AVALPRED_SISTEMAS"])).where(t["_merge"].eq("both"))
-    t["ESTADO"] = np.where(t["_merge"].eq("both") & (t["DIFERENCIA"].abs() < TOLERANCIA),
-                           "APROBADO", "NO APROBADO")
+    cuadra = t["_merge"].eq("both") & (t["DIFERENCIA"].abs() < TOLERANCIA)
+    t["ESTADO"] = np.where(cuadra & ~(falla & VALIDACIONES_BLOQUEAN), "APROBADO", "NO APROBADO")
 
     motivos = []
     for comp, sis in (("TERRENO", "VTER"), ("CONSTRUCCIONES", "VCONST"), ("ANEXOS", "VANEXO")):
@@ -186,6 +296,7 @@ def aprobar(p: pd.DataFrame, e: pd.DataFrame) -> pd.DataFrame:
                 (t["SIN_VALOR_SIN_TABLA"].fillna(0) > 0, "construcciones sin tabla"),
                 (t["SIN_VALOR_ANEXO"].fillna(0) > 0, "anexos sin valor en la T10"),
                 (t["SIN_VALOR_TABLA"].fillna(0) > 0, "construcciones con tabla sin valor")]
+    motivos += reglas
 
     # Los motivos se pegan en bloque (no fila por fila: son cientos de miles).
     m = pd.Series("", index=t.index)
@@ -197,6 +308,8 @@ def aprobar(p: pd.DataFrame, e: pd.DataFrame) -> pd.DataFrame:
         ["no esta en el export de Sistemas", "no se liquido: excluido por inconsistencias (pre-inconsistencias)", ""],
         default=m)
     t["COMUNA"] = t["COMUNA"].fillna("")
+    for c in banderas + ["MEJORA"]:
+        t[c] = np.where(t[c], "SI", "NO")
     t = t.drop(columns="_merge")
     return t[[c for c in COLUMNAS if c in t.columns]]
 
@@ -275,6 +388,7 @@ def _excel(ruta, hojas: dict) -> None:
                                "align": "center", "valign": "vcenter", "text_wrap": True, "border": 1})
     f_peso = libro.add_format({"num_format": '"$"#,##0', "font_size": 10})
     f_ent = libro.add_format({"num_format": "#,##0", "font_size": 10})
+    f_pct = libro.add_format({"num_format": "0.0%", "font_size": 10})
     f_txt = libro.add_format({"font_size": 10})
     for nombre, df in hojas.items():
         h = libro.add_worksheet(nombre)
@@ -285,7 +399,8 @@ def _excel(ruta, hojas: dict) -> None:
         fmts = []
         for j, c in enumerate(df.columns):
             es_num = pd.api.types.is_numeric_dtype(df[c])
-            fmts.append(f_peso if c in PESOS else (f_ent if es_num else f_txt))
+            fmts.append(f_peso if c in PESOS else f_pct if c.startswith("VAR_")
+                        else (f_ent if es_num else f_txt))
             h.set_column(j, j, 18 if c in PESOS else max(10, min(40, len(str(c)) + 2)))
             h.write(0, j, c, f_head)
         h.set_row(0, 32)
@@ -305,6 +420,7 @@ def escribir_reporte(t: pd.DataFrame, ruta_export, carpeta_salida, comp: pd.Data
                      etiqueta: str = "", vigencia: str = "") -> Path:
     """RESUMEN a la raiz de la carpeta; APROBADOS/ y NO_APROBADOS/ aparte."""
     carpeta = Path(carpeta_salida)
+    carpeta.mkdir(parents=True, exist_ok=True)
     etiqueta = etiqueta or datetime.now().strftime("%Y%m%d")
     est = t["ESTADO"].value_counts()
     resumen = pd.DataFrame({
@@ -319,10 +435,26 @@ def escribir_reporte(t: pd.DataFrame, ruta_export, carpeta_salida, comp: pd.Data
     por_motivo = no["MOTIVO"].value_counts().rename_axis("MOTIVO").reset_index(name="PREDIOS")
     por_comuna = t.groupby(["COMUNA", "ESTADO"]).size().unstack(fill_value=0).reset_index()
     por_caso = t.groupby(["CASO", "ESTADO"]).size().unstack(fill_value=0).reset_index()
+    hojas = {"RESUMEN": resumen, "POR_MOTIVO": por_motivo, "POR_COMUNA": por_comuna,
+             "POR_CASO": por_caso}
+    if "TIPO_PREDIO" in t.columns:
+        hojas["POR_TIPO_PREDIO"] = t.groupby(["TIPO_PREDIO", "ESTADO"]).size().unstack(fill_value=0).reset_index()
+    if "VALIDACIONES" in t.columns:
+        val = t["VALIDACIONES"].str.split("; ").explode()
+        val = val[val.ne("")]
+        hojas["POR_VALIDACION"] = (val.value_counts().rename_axis("VALIDACION").reset_index(name="PREDIOS")
+                                   if len(val) else pd.DataFrame({"VALIDACION": [], "PREDIOS": []}))
+    if "RANGO_VARIACION" in t.columns:
+        orden = ["MENOR QUE 0%", "ENTRE 0% Y 100%", "ENTRE 100% Y 300%", "MAYOR QUE 300%",
+                 "SIN AVALUO ANTERIOR", "SIN LIQUIDAR"]
+        r = t.groupby(["RANGO_VARIACION", "ESTADO"]).size().unstack(fill_value=0)
+        hojas["POR_RANGO_VARIACION"] = r.reindex([o for o in orden if o in r.index]).reset_index()
+    if "REQUIERE_ESTRATO" in t.columns:
+        hojas["REQUIERE_ESTRATO"] = (t[t["REQUIERE_ESTRATO"].eq("SI")].groupby("COMUNA").size()
+                                     .rename("PREDIOS").reset_index())
 
     ruta_res = carpeta / f"RESUMEN_APROBACION_{etiqueta}.xlsx"
-    _excel(ruta_res, {"RESUMEN": resumen, "POR_MOTIVO": por_motivo, "POR_COMUNA": por_comuna,
-                      "POR_CASO": por_caso})
+    _excel(ruta_res, hojas)
     (carpeta / "APROBADOS").mkdir(parents=True, exist_ok=True)
     (carpeta / "NO_APROBADOS").mkdir(parents=True, exist_ok=True)
     _excel(carpeta / "APROBADOS" / f"APROBADOS_{etiqueta}.xlsx", {"APROBADOS": si})
@@ -358,7 +490,7 @@ def aprobar_y_escribir(ruta_liquidacion, ruta_export, terreno: pd.DataFrame, car
     print(f"Export de Sistemas: {len(e):,} predios ({Path(ruta_export).name}; VIGEPRED {vigencia or '?'})")
     if vigencia and not vigencia.endswith(("27", "2027")):
         print(f"   ⚠️ El export trae VIGEPRED {vigencia}: no parece la liquidacion 2027 de Sistemas.")
-    t = aprobar(p, e)
+    t = aprobar(p, e, perfil_predios(d))
     t.to_parquet(carpeta / "AVALUO_PREDIOS_VIG_2027.parquet", index=False)
     av.escribir_txt(t, carpeta / "AVALUO_PREDIOS_VIG_2027.txt")
 
