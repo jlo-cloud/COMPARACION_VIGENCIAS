@@ -504,6 +504,11 @@ COLUMNAS_PREDIO = COMUNES + [
 st.set_page_config(page_title=f"Comparación de vigencias {V_BASE} → {V_LIQ}",
                    page_icon="🏙️", layout="wide")
 
+# Solo entra la lista de correos de los secretos (src/acceso.py). Va antes de
+# leer o mostrar cualquier dato.
+from acceso import exigir_acceso  # noqa: E402
+exigir_acceso(f"Comparación de vigencias {V_BASE} → {V_LIQ}")
+
 st.markdown(
     """
     <style>
