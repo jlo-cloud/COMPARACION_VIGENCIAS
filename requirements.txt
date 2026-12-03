@@ -22,6 +22,9 @@ pyarrow==24.0.0
 # Inicio de sesion con Google (st.login) para el acceso por lista de correos
 # (src/acceso.py). Streamlit lo exige para st.login y no lo trae por defecto.
 Authlib==1.9.11
+# httpx tambien: st.login lo usa por dentro (extra streamlit[auth]); sin el,
+# /auth/login responde 'Internal server error'.
+httpx==0.29.0
 
 # Motores de Excel: xlsxwriter arma el detalle que se descarga desde la hoja
 # Detalle; openpyxl es el respaldo si aquel no estuviera.
