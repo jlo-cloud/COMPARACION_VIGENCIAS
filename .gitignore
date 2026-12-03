@@ -18,6 +18,9 @@
 !/INSUMOS.md
 !/requirements.txt
 !/.streamlit
+# Los secretos (credenciales de Google y la lista de correos) NUNCA entran:
+# el repositorio es publico. En la nube van en Settings > Secrets.
+/.streamlit/secrets.toml
 !/src
 # El empaquetado del Liquidador.exe: solo la receta (spec, script y versiones),
 # no el log ni lo que genera (dist/, build/, .venv-exe/ quedan fuera).
