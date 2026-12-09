@@ -673,81 +673,88 @@ def homologar_rural(df):
     df_conv['DESTINOCONS_2026'] = pd.to_numeric(df_conv['DESTINOCONS_2026'], errors='coerce').round().astype(int)
     df_conv['CONDICION'] = pd.to_numeric(df_conv['CONDICION'], errors='coerce').fillna(0).astype(int)
     
+    # Solo los usos rurales "en PH" exigen condicion 8 o 9. Los demas homologan
+    # con cualquier condicion. El 002 en PH lo toma antes su fila con 8/9
+    # (np.select se queda con la primera verdadera), el resto va al 003.
+    cualquier_cond = pd.Series(True, index=df_conv.index)
+
     CONDICIONES_CONV = [
         (df_conv["DESTINOCONS_2026"].isin([1]) & df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([2]) & (df_conv["CONDICION"].isin([8,9]))),
-        (df_conv["DESTINOCONS_2026"].isin([2]) & ~(df_conv["CONDICION"].isin([8,9]))),
-        (df_conv["DESTINOCONS_2026"].isin([3])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([4])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([5])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([6])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([7])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([2]) & cualquier_cond),
+        (df_conv["DESTINOCONS_2026"].isin([3])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([4])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([5])) & cualquier_cond,
+        # Depositos_Lockers es de PH: solo homologa con condicion 8 o 9
+        (df_conv["DESTINOCONS_2026"].isin([6])) & (df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([7])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([8]) & df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([9]) & ~(df_conv["CONDICION"].isin([8,9]))),
-        (df_conv["DESTINOCONS_2026"].isin([10])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([11])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([12])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([9]) & cualquier_cond),
+        (df_conv["DESTINOCONS_2026"].isin([10])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([11])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([12])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([13])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([14])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([14])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([15])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([16])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([16])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([17])) & (df_conv["CONDICION"].isin([8,9])),
         # Los de mas de 5.000 m2 van primero: np.select se queda con la primera
         # verdadera, y la regla general del 18/19 se los llevaba a todos.
-        (df_conv["DESTINOCONS_2026"].isin([18])) & ~(df_conv["CONDICION"].isin([8,9])) & (df_conv["AREA_CONST"] > 5000),
-        (df_conv["DESTINOCONS_2026"].isin([18])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([18])) & cualquier_cond & (df_conv["AREA_CONST"] > 5000),
+        (df_conv["DESTINOCONS_2026"].isin([18])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([19])) & (df_conv["CONDICION"].isin([8,9])) & (df_conv["AREA_CONST"] > 5000),
         (df_conv["DESTINOCONS_2026"].isin([19])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([20])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([21])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([22])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([20])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([21])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([22])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([23]) & df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([24]) & ~(df_conv["CONDICION"].isin([8,9]))),
-        (df_conv["DESTINOCONS_2026"].isin([25]) & ~(df_conv["CONDICION"].isin([8,9]))),
+        (df_conv["DESTINOCONS_2026"].isin([24]) & cualquier_cond),
+        (df_conv["DESTINOCONS_2026"].isin([25]) & cualquier_cond),
         (df_conv["DESTINOCONS_2026"].isin([26])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([27])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([28])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([27])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([28])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([29])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([30])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([31]) & ~df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([30])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([31]) & cualquier_cond),
         (df_conv["DESTINOCONS_2026"].isin([32]) & (df_conv["CONDICION"].isin([8,9]))),
-        (df_conv["DESTINOCONS_2026"].isin([33])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([34])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([35])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([36])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([33])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([34])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([35])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([36])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([37])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([38])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([38])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([39])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([40])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([40])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([41])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([42])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([42])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([43])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([44])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([45])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([46])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([47])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([48])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([49])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([50])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([51])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([52])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([53])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([54])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([55])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([44])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([45])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([46])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([47])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([48])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([49])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([50])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([51])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([52])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([53])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([54])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([55])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([56])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([57])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([58])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([59])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([60])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([61])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([62])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([63])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([64])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([65])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([66])) & ~(df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([67])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([57])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([58])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([59])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([60])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([61])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([62])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([63])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([64])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([65])) & cualquier_cond,
+        # Unidad_Deportiva no tiene version en PH: va al 071 con cualquier condicion
+        (df_conv["DESTINOCONS_2026"].isin([66])),
+        (df_conv["DESTINOCONS_2026"].isin([67])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([1002])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([110])) & ~(df_conv["CONDICION"].isin([8,9])),
+        (df_conv["DESTINOCONS_2026"].isin([110])) & cualquier_cond,
     ]
     
     df_conv["DESTINOCONS"] = np.select(CONDICIONES_CONV, USO, default=0)
@@ -778,7 +785,10 @@ def homologar_rural(df):
     # ========== NO CONVENCIONALES RURAL ==========
     USO_ANEX = [77, 78, 79, 80, 81, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 
                 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 
-                107, 108, 118, 119, 120]
+                107, 108, 118, 119, 120,
+                # Rurales 103-109 (catálogo rural 2023), agregados en la
+                # Comparación homologación rural y urbana_20260204 (3)
+                109, 110, 111, 112, 113, 114, 115]
     
     df_no_conv['DESTANEX_2026'] = pd.to_numeric(df_no_conv['DESTANEX_2026'], errors='coerce').round().astype(int)
     
@@ -818,6 +828,13 @@ def homologar_rural(df):
         (df_no_conv["DESTANEX_2026"].isin([68])),
         (df_no_conv["DESTANEX_2026"].isin([69])),
         (df_no_conv["DESTANEX_2026"].isin([70])),
+        (df_no_conv["DESTANEX_2026"].isin([103])),  # Campo_de_Golf
+        (df_no_conv["DESTANEX_2026"].isin([104])),  # Canopy
+        (df_no_conv["DESTANEX_2026"].isin([105])),  # Patio_Encementado
+        (df_no_conv["DESTANEX_2026"].isin([106])),  # Pistas_de_Bolos
+        (df_no_conv["DESTANEX_2026"].isin([107])),  # Canchas_Sinteticas_de_Futbol
+        (df_no_conv["DESTANEX_2026"].isin([108])),  # Coliseos
+        (df_no_conv["DESTANEX_2026"].isin([109])),  # Saunas_y_Banios_Turcos
     ]
     
     df_no_conv["DESTANEX"] = np.select(CONDICIONES_ANEX, USO_ANEX, default=0)
