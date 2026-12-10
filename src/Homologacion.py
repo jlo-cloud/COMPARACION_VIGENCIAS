@@ -179,7 +179,7 @@ def aplicar_homologacion(df):
     CONDICIONES_CONV = [
         (df_conv["DESTINOCONS_2026"].isin([1, 2]) & df_conv["CONDICION"].isin([9])),   #1 - 1
         (df_conv["DESTINOCONS_2026"].isin([4]) & ~(df_conv["CONDICION"].isin([8,9]))),    #2 - 3
-        (df_conv["DESTINOCONS_2026"].isin([415])),  #3- 6
+        (df_conv["DESTINOCONS_2026"].isin([415]) & df_conv["CONDICION"].isin([8,9])),  #3- 6 (Depositos_Lockers: solo en PH)
         (df_conv["DESTINOCONS_2026"].isin([411, 412]) & (~df_conv["CONDICION"].isin([8,9]))), #4- 7
         (df_conv["DESTINOCONS_2026"].isin([411, 412]) & (df_conv["CONDICION"].isin([8,9]))), #5- 8
         (df_conv["DESTINOCONS_2026"].isin([3]) & ~(df_conv["CONDICION"].isin([8,9]))), #6 - 12                                
@@ -673,26 +673,30 @@ def homologar_rural(df):
     df_conv['DESTINOCONS_2026'] = pd.to_numeric(df_conv['DESTINOCONS_2026'], errors='coerce').round().astype(int)
     df_conv['CONDICION'] = pd.to_numeric(df_conv['CONDICION'], errors='coerce').fillna(0).astype(int)
     
-    # Solo los usos rurales "en PH" exigen condicion 8 o 9. Los demas homologan
-    # con cualquier condicion. El 002 en PH lo toma antes su fila con 8/9
-    # (np.select se queda con la primera verdadera), el resto va al 003.
+    # Condicion como en lo urbano: los usos "en PH" exigen 8 o 9; los que en
+    # lo urbano tienen par fuera de PH (vivienda, apartamentos, garajes,
+    # hoteles, oficinas, parqueaderos, industrias, restaurantes) exigen que no
+    # sea 8 ni 9 (iglesia: que no sea 9); el resto homologa con cualquier
+    # condicion. El 002 en PH lo toma antes su fila con 8/9 (np.select se
+    # queda con la primera verdadera); el resto va al 003.
     cualquier_cond = pd.Series(True, index=df_conv.index)
+    fuera_ph = ~df_conv["CONDICION"].isin([8, 9])
 
     CONDICIONES_CONV = [
         (df_conv["DESTINOCONS_2026"].isin([1]) & df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([2]) & (df_conv["CONDICION"].isin([8,9]))),
         (df_conv["DESTINOCONS_2026"].isin([2]) & cualquier_cond),
-        (df_conv["DESTINOCONS_2026"].isin([3])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([3])) & fuera_ph,
         (df_conv["DESTINOCONS_2026"].isin([4])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([5])) & cualquier_cond,
         # Depositos_Lockers es de PH: solo homologa con condicion 8 o 9
         (df_conv["DESTINOCONS_2026"].isin([6])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([7])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([7])) & fuera_ph,
         (df_conv["DESTINOCONS_2026"].isin([8]) & df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([9]) & cualquier_cond),
         (df_conv["DESTINOCONS_2026"].isin([10])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([11])) & cualquier_cond,
-        (df_conv["DESTINOCONS_2026"].isin([12])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([12])) & fuera_ph,
         (df_conv["DESTINOCONS_2026"].isin([13])) & (df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([14])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([15])) & (df_conv["CONDICION"].isin([8,9])),
@@ -709,24 +713,24 @@ def homologar_rural(df):
         (df_conv["DESTINOCONS_2026"].isin([22])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([23]) & df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([24]) & cualquier_cond),
-        (df_conv["DESTINOCONS_2026"].isin([25]) & cualquier_cond),
+        (df_conv["DESTINOCONS_2026"].isin([25]) & fuera_ph),
         (df_conv["DESTINOCONS_2026"].isin([26])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([27])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([27])) & fuera_ph,
         (df_conv["DESTINOCONS_2026"].isin([28])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([29])) & (df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([30])) & cualquier_cond,
-        (df_conv["DESTINOCONS_2026"].isin([31]) & cualquier_cond),
+        (df_conv["DESTINOCONS_2026"].isin([31]) & fuera_ph),
         (df_conv["DESTINOCONS_2026"].isin([32]) & (df_conv["CONDICION"].isin([8,9]))),
         (df_conv["DESTINOCONS_2026"].isin([33])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([34])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([35])) & cualquier_cond,
-        (df_conv["DESTINOCONS_2026"].isin([36])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([36])) & fuera_ph,
         (df_conv["DESTINOCONS_2026"].isin([37])) & (df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([38])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([39])) & (df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([40])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([41])) & (df_conv["CONDICION"].isin([8,9])),
-        (df_conv["DESTINOCONS_2026"].isin([42])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([42])) & fuera_ph,
         (df_conv["DESTINOCONS_2026"].isin([43])) & (df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([44])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([45])) & cualquier_cond,
@@ -739,7 +743,7 @@ def homologar_rural(df):
         (df_conv["DESTINOCONS_2026"].isin([52])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([53])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([54])) & cualquier_cond,
-        (df_conv["DESTINOCONS_2026"].isin([55])) & cualquier_cond,
+        (df_conv["DESTINOCONS_2026"].isin([55])) & (df_conv["CONDICION"] != 9),
         (df_conv["DESTINOCONS_2026"].isin([56])) & (df_conv["CONDICION"].isin([8,9])),
         (df_conv["DESTINOCONS_2026"].isin([57])) & cualquier_cond,
         (df_conv["DESTINOCONS_2026"].isin([58])) & cualquier_cond,

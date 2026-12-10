@@ -10,8 +10,9 @@ Dos vistas:
      y dejar la observacion. Al clicar una comuna en el mapa o en la tabla del
      resumen se abre aqui, filtrada.
 
-Los filtros de la barra lateral (zona, base, especiales, cambio de ZHF y cambio
-fisico) valen para las dos vistas.
+Los filtros de la barra lateral (zona, base, especiales, cambio de ZHF, cambio
+fisico, cambio de reconocimiento y, en lo rural, afectados por la inversion de
+la tabla 2023) valen para las dos vistas.
 
 Aqui van los resultados de las tablas Y de los modelos, aunque el predio no
 tenga con que compararse en 2026. Mientras el modelo de PH integral no llene su
@@ -106,6 +107,10 @@ def _detalle(sello: str) -> pd.DataFrame:
     d["F_CAMBIO_RECONOCIMIENTO"] = d["CONSTRUCCION_ID"].isin(rec)
     d["F_PENDIENTE_MODELO"] = en_cero & d["TABLA_ORIGEN"].astype(str).eq("MODELO")
     d["F_EN_CERO"] = en_cero
+    # Solo rural: afectada por la inversion de la tabla 2023 (la marca la arma
+    # exportar_detalle.marcar_afectados_2023). Un cache viejo no la trae.
+    d["F_AFECTADOS_2023"] = (pd.to_numeric(d["AFECTADOS_2023"], errors="coerce").eq(1)
+                             if "AFECTADOS_2023" in d.columns else False)
     return d
 
 
@@ -501,6 +506,15 @@ with st.sidebar:
                      key="f_rec",
                      help="Construcciones a las que Reconocimiento les corrigió uso, puntaje, "
                           "área, pisos o año (cruce por ID_PREDIO + área).")
+    # Solo rural: en lo urbano no hay marca y el filtro no se ofrece.
+    f_afe = "Todos"
+    if zona == "RURAL":
+        f_afe = st.radio("Afectados por la inversión de la tabla 2023", opciones,
+                         horizontal=True, key="f_afe",
+                         help="AFECTADOS_2023 = 1: en la liquidación rural 2023 la "
+                              "construcción quedó con un valor por m² menor que el de "
+                              "otra del mismo uso con menor puntaje (la tabla baja al "
+                              "empezar cada tipología).")
     sin = [n for n, c in (("físicos", "F_CAMBIO_FISICO"),
                           ("de reconocimiento", "F_CAMBIO_RECONOCIMIENTO"))
            if not base[c].any()]
@@ -510,7 +524,7 @@ with st.sidebar:
 base_zona = base[base["ZONA"].astype(str) == zona]
 d = base_zona
 for col, op in (("F_ESPECIAL", f_esp), ("F_CAMBIO_ZHF", f_zhf), ("F_CAMBIO_FISICO", f_fis),
-                ("F_CAMBIO_RECONOCIMIENTO", f_rec)):
+                ("F_CAMBIO_RECONOCIMIENTO", f_rec), ("F_AFECTADOS_2023", f_afe)):
     if op == "Solo con":
         d = d[d[col]]
     elif op == "Sin":

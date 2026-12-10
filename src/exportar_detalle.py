@@ -79,6 +79,63 @@ def filas_en_cero(columnas) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
+def completar_codigos(det: pd.DataFrame) -> pd.DataFrame:
+    """CODIGO_ANTERIOR (como viene en la base) y CODIGO_NUEVO (homologado), y el
+    tipo de uso del predio (TIPOUSO), en
+    todas las filas. Las construcciones comparadas ya los traen del parquet del
+    detalle; los anexos, parqueaderos y filas en $ 0 se arman aparte y llegan
+    sin ellos, asi que se toman de la liquidacion por CONSTRUCCION_ID, con la
+    misma regla: el anexo lleva su propio codigo."""
+    cols = ["CONSTRUCCION_ID", "DESTINOCONS_2026", "DESTANEX_2026", "DESTINOCONS", "DESTANEX",
+            "TIPOUSO"]
+    liq = (pd.read_parquet(CONFIG["parquet_liquidacion"], columns=cols)
+             .drop_duplicates("CONSTRUCCION_ID").set_index("CONSTRUCCION_ID"))
+
+    def _cod(v):
+        n = pd.to_numeric(v, errors="coerce")
+        return n.round().astype("Int64").astype(str).str.zfill(3).replace("<NA>", "")
+
+    nuevo_c, nuevo_a = _cod(liq["DESTINOCONS"]), _cod(liq["DESTANEX"])
+    es_anexo = nuevo_c.isin(["000", ""]) & ~nuevo_a.isin(["000", ""])
+    ant_c, ant_a = _cod(liq["DESTINOCONS_2026"]), _cod(liq["DESTANEX_2026"])
+    nuevo = nuevo_c.where(~es_anexo, nuevo_a)
+    anterior = ant_c.where(~es_anexo & (ant_c != ""), ant_a)
+
+    ids = det["CONSTRUCCION_ID"].astype(str)
+    for col, serie in (("CODIGO_ANTERIOR", anterior), ("CODIGO_NUEVO", nuevo)):
+        actual = (det[col].astype(str).str.strip() if col in det.columns
+                  else pd.Series("", index=det.index))
+        vacio = actual.isin(["", "0", "nan", "None", "<NA>"])
+        det[col] = actual.where(~vacio, ids.map(serie).fillna("")).to_numpy()
+    # Tipo de uso del predio tal como viene en la base, de la liquidacion.
+    det["TIPOUSO"] = ids.map(liq["TIPOUSO"].astype(str).replace({"nan": "", "None": ""})).fillna("").to_numpy()
+    return det
+
+
+def marcar_afectados_2023(det: pd.DataFrame) -> pd.DataFrame:
+    """Solo rural: EDAD_2023 y AFECTADOS_2023, la marca de las construcciones
+    afectadas por la inversion de la tabla de la actualizacion rural 2023 (un
+    puntaje mas alto que vale menos). Es la misma revision que se hizo a mano en
+    Excel sobre el detalle rural: se ordena por CODIGO_ANTERIOR, EDAD_2023 y
+    PUNTCONS (ascendente, orden estable) y cada fila se compara con la de
+    arriba; queda marcada si es el mismo codigo, la edad no es menor, el puntaje
+    es mayor y el VM2 comercial vigente es menor. En lo urbano quedan vacias."""
+    rural = det["ZONA"].astype(str).eq("RURAL")
+    anio = pd.to_numeric(det["ANOCONST"], errors="coerce")
+    det["EDAD_2023"] = (2023 - anio).where(rural)
+    r = pd.DataFrame({
+        "COD": pd.to_numeric(det.loc[rural, "CODIGO_ANTERIOR"], errors="coerce"),
+        "EDAD": det.loc[rural, "EDAD_2023"],
+        "PUNT": pd.to_numeric(det.loc[rural, "PUNTCONS"], errors="coerce"),
+        "VM2": pd.to_numeric(det.loc[rural, "VM2_COM_VIGENCIA"], errors="coerce"),
+    }).sort_values(["COD", "EDAD", "PUNT"], kind="stable")
+    ant = r.shift()
+    marca = ((r["COD"] == ant["COD"]) & ~(r["EDAD"] < ant["EDAD"])
+             & (r["PUNT"] > ant["PUNT"]) & (r["VM2"] < ant["VM2"])).astype(int)
+    det["AFECTADOS_2023"] = marca.reindex(det.index)
+    return det
+
+
 def armar_detalle() -> pd.DataFrame:
     """Las filas y columnas de la hoja Detalle, sin escribir el Excel. La usa
     tambien la hoja Revision de la app local (app_revision.py)."""
@@ -147,10 +204,12 @@ def armar_detalle() -> pd.DataFrame:
     cero = filas_en_cero(det.columns)
     cols_det = [c for c in COLUMNAS_EXCEL_DETALLE if c in det.columns]
     det = pd.concat([det[cols_det], filas[cols_det], cero[cols_det]], ignore_index=True)
+    det = completar_codigos(det)
     det["CORREGIMIENTO"] = reglas_rurales.corregimiento(det["COMUNA"]).to_numpy()
     # Edad de la construccion en 2027 (anio de construccion valido: 1800 a 2027)
     anio = pd.to_numeric(det.get("ANOCONST"), errors="coerce")
     det["EDAD"] = (2027 - anio).where(anio.between(1800, 2027))
+    det = marcar_afectados_2023(det)
 
     # Lo rural con su ZHF en TODAS las filas: los anexos y parqueaderos llegan
     # sin ZHF (se arman desde su propia comparacion) y las filas en $ 0 sin
@@ -178,11 +237,18 @@ def main():
     p.add_argument("--muestra", type=int, default=None,
                    help="filas del Excel, repartidas entre las tablas "
                         "(por defecto salen todas)")
+    p.add_argument("--rural", action="store_true",
+                   help="solo lo rural (ZONA = RURAL), en un archivo aparte "
+                        "DETALLE_LIQUIDADOS_<version>_RURAL_<fecha>.xlsx")
     a = p.parse_args()
     det = armar_detalle()
+    if a.rural:
+        det = det[det["ZONA"].astype(str).eq("RURAL")].reset_index(drop=True)
 
     # El mismo nombre que le ponia el main.
     sufijo = "" if CONFIG["base_valor"] == "CATASTRAL" else "_COMERCIAL"
+    if a.rural:
+        sufijo += "_RURAL"
     ruta = os.path.join(
         CONFIG["carpeta_results"],
         f"DETALLE_LIQUIDADOS_{CONFIG['version_tablas']}{sufijo}_"

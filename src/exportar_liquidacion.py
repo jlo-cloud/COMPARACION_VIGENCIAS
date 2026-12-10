@@ -278,10 +278,20 @@ def _hoja_liquidacion(libro, f, d: pd.DataFrame) -> None:
 
 
 def main():
+    import argparse
+    p = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    p.add_argument("--rural", action="store_true",
+                   help="solo lo rural (ZONA = RURAL), en un archivo aparte "
+                        "LIQUIDACION_COMPLETA_<version>_RURAL_<fecha>.xlsx")
+    a = p.parse_args()
     t0 = time.time()
     d = armar()
-    salida = os.path.join(RAIZ_RESULTS, f"LIQUIDACION_COMPLETA_{CONFIG['version_tablas']}_"
-                                        f"{datetime.now():%Y%m%d}.xlsx")
+    sufijo = ""
+    if a.rural:
+        d = d[d["ZONA"] == "RURAL"].reset_index(drop=True)
+        sufijo = "_RURAL"
+    salida = os.path.join(RAIZ_RESULTS, f"LIQUIDACION_COMPLETA_{CONFIG['version_tablas']}"
+                                        f"{sufijo}_{datetime.now():%Y%m%d}.xlsx")
     os.makedirs(os.path.dirname(salida), exist_ok=True)
     print(f"Escribiendo {len(d):,} construcciones de {d['ID_PREDIO'].nunique():,} predios "
           f"({int((d['ZONA'] == 'URBANO').sum()):,} urbanas y "

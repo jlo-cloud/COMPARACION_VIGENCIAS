@@ -484,6 +484,7 @@ APERTURAS = {
 COMUNES = ["COMUNA", "ACTUALIZACION", "TABLA_ORIGEN", "USO_LADM",
            "ACTIVIDAD_ECONOMICA", "CLASIFICACION_SUELO", "AREA_MANEJO", "CLAVE", "N_CONST_PREDIO", "CON_ANEXO",
            "CONDICION", "ESPECIAL", "PREDIO_ESPECIAL", "CAMBIO_TIPOLOGIA",
+           "AFECTADOS_2023",
            "PUNTCONS",
            "VALORCONS_CAT_VIGENCIA", "VALORCONS_CAT_LIQ",
            "VARIACION_VALORCONS_CAT_PCT",
@@ -654,6 +655,7 @@ COLUMNAS_DETALLE_FIJAS = [
     "ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "COMUNA", "CORREGIMIENTO",
     "GRUPO_COMUNAS", "ESTRPRED", "USO_LADM", "CONDICION", "TABLA_ORIGEN",
     "TABLA_VALOR", "ZHF", "ACTIVIDAD_ECONOMICA", "PUNTCONS", "AREA_CONST",
+    "AFECTADOS_2023",
 ]
 
 # Que es cada columna del detalle.
@@ -804,6 +806,26 @@ with st.sidebar:
         if hay_cambio_tip else
         "El parquet actual no trae CAMBIO_TIPOLOGIA. Vuelva a correr "
         "`python src/comparacion_vigencia.py` para que la columna salga.")
+
+    # Solo rural: construcciones afectadas por la inversion de la tabla de la
+    # actualizacion 2023 (un puntaje mas alto que vale menos). La marca la
+    # escribe comparacion_vigencia.py; con un parquet anterior la opcion sale
+    # deshabilitada.
+    sel_afectados = "Todas"
+    if ZONA_SEL == "RURAL":
+        hay_afectados = "AFECTADOS_2023" in df_construccion.columns
+        sel_afectados = st.radio(
+            "Afectadas por la inversión de la tabla 2023",
+            ["Todas", "Solo afectadas", "Sin las afectadas"], index=0,
+            disabled=not hay_afectados,
+            help="AFECTADOS_2023 = 1: en la liquidación rural 2023 la "
+                 "construcción quedó con un valor por m² menor que el de otra "
+                 "del mismo uso con menor puntaje (la tabla del PDF baja al "
+                 "empezar cada tipología). Con Avalúo y Valor total construido "
+                 "se toma el predio si alguna de sus construcciones lo está."
+            if hay_afectados else
+            "El parquet actual no trae AFECTADOS_2023. Vuelva a correr "
+            "`python src/comparacion_vigencia.py` para que la columna salga.")
 
     etiqueta_medida = st.radio(
         "Medida", list(MEDIDAS), index=0,
@@ -976,6 +998,10 @@ def filtrar(d: pd.DataFrame) -> pd.DataFrame:
         d = d[d["N_CONST_PREDIO"].isin(sel_n_const)]
     if "N_CONST_PREDIO" in d.columns:
         d = d[d["N_CONST_PREDIO"].le(max_construcciones)]
+    if sel_afectados != "Todas" and "AFECTADOS_2023" in d.columns:
+        afectada = pd.to_numeric(d["AFECTADOS_2023"].astype(object),
+                                 errors="coerce").eq(1)
+        d = d[afectada] if sel_afectados == "Solo afectadas" else d[~afectada]
     if excluir_cambio_tipologia and "CAMBIO_TIPOLOGIA" in d.columns:
         # Solo el 1. El "SIN COMPARACIÓN" -a alguno de los dos lados le falta la
         # tipologia- no es un cambio comprobado y se queda.
@@ -1723,7 +1749,9 @@ with hoja_detalle:
             cols_medida = [c for c in (medida["vig"], medida["liq"],
                                        medida.get("dif"), medida["var"])
                            if c and c in detf.columns]
-            cortas = ([c for c in COLUMNAS_DETALLE_FIJAS if c in detf.columns]
+            # AFECTADOS_2023 es solo rural: en lo urbano seria una columna vacia.
+            cortas = ([c for c in COLUMNAS_DETALLE_FIJAS if c in detf.columns
+                       and not (c == "AFECTADOS_2023" and ZONA_SEL != "RURAL")]
                       + cols_medida)
 
             c1, c2 = st.columns([1, 1])

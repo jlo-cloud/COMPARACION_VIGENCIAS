@@ -353,6 +353,9 @@ def nombres_series(prefijo: str) -> tuple[str, str, str]:
 # Columnas del parquet que se necesitan.
 # ~77 MB y tiene 83 columnas.
 COLUMNAS = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "USO_LADM",
+            # Codigo de uso como viene en la base (antes de homologar) y el
+            # nuevo: sin el anterior no se ve de donde salio el USO_LADM.
+            "DESTINOCONS_2026", "DESTANEX_2026", "DESTINOCONS", "DESTANEX",
             "TABLA_ORIGEN", "TIPOLOGIA_ZHF", "ZHF", "COMUNA", "ESTRPRED",
             "ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA",
             # ESPECIAL ya viene mas abajo en esta misma lista: la leia la regla
@@ -1451,9 +1454,14 @@ DICCIONARIO_DETALLE = [
      "(07,14,15,20,21). 5C y 5C_N juntas son la 10C de las tablas, y "
      "7C y 10C juntas, la 17C. 'sin grupo' son las rurales"),
     ("ESTRPRED", "Estrato del predio", "de la base; 0 donde no viene"),
+    ("TIPOUSO", "Tipo de uso del predio", "tal como viene en el export"),
     ("ACTUALIZACION", "Si la comuna se actualizo en 2024-2025", ""),
     ("F_COMERCIAL", "Factor con que se pasa el catastral a comercial",
      "0.7 en comunas actualizadas 2024-2025, 0.6 en las demas"),
+    ("CODIGO_ANTERIOR", "Codigo de uso como viene en la base, antes de homologar",
+     "DESTINOCONS de la base; en los anexos, DESTANEX. En lo rural es el codigo del catalogo rural"),
+    ("CODIGO_NUEVO", "Codigo de uso despues de la homologacion (catalogo LADM)",
+     "DESTINOCONS homologado; en los anexos, DESTANEX"),
     ("USO_LADM", "Uso de la construccion", "de la base"),
     # Solo se dice DE DONDE sale. El significado de cada codigo no esta
     # documentado y el entregable no es el sitio para deducirlo.
@@ -1526,7 +1534,11 @@ DICCIONARIO_DETALLE = [
      "de la base; con el se busca en la tabla. 0 en anexos y parqueaderos, "
      "que no se liquidan por puntaje"),
     ("ANOCONST", "Año de construcción", "de la base de construcciones, tal como llega"),
+    ("EDAD_2023", "Solo rural: edad de la construcción a 2023 (2023 - ANOCONST), la de la liquidación de la actualización rural 2023", ""),
     ("EDAD", "Edad de la construcción en años, a 2027 (2027 - ANOCONST); vacía si no hay año válido", ""),
+    ("AFECTADOS_2023", "Solo rural: 1 si la construcción quedó afectada por la inversión de la tabla 2023",
+     "Se ordena lo rural por CODIGO_ANTERIOR, EDAD_2023 y PUNTCONS y cada fila se compara con la anterior: "
+     "mismo código, edad igual o mayor, puntaje mayor y VM2_COM_VIGENCIA menor. Vacía en lo urbano"),
     ("ACONCONS", "Area construida segun la base",
      "0 en anexos y parqueaderos: su area va en AREA_CONST"),
     ("AREA_CONST", "Area construida con que liquida 2026",
@@ -1627,7 +1639,8 @@ DICCIONARIO_DETALLE = [
 
 COLUMNAS_EXCEL_DETALLE = [
     "ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "N_CONST_PREDIO",
-    "COMUNA", "CORREGIMIENTO", "ZONA", "ESTRPRED", "USO_LADM", "CONDICION",
+    "COMUNA", "CORREGIMIENTO", "ZONA", "ESTRPRED",
+    "CODIGO_ANTERIOR", "CODIGO_NUEVO", "USO_LADM", "CONDICION", "TIPOUSO",
     "GRUPO_COMUNAS", "TABLA_ORIGEN", "TABLA_VALOR", "INST_LIQ_RESIDENCIAL",
     # Lo que quedo en $ 0 tambien va al Excel, marcado: no entra a la app ni a
     # los resumenes (el R lo excluye), pero el detalle queda completo.
@@ -1638,7 +1651,7 @@ COLUMNAS_EXCEL_DETALLE = [
     "ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA",
     "ESPECIAL", "PREDIO_ESPECIAL",
     "USO_ZHF", "CLASIFICACION_SUELO", "AREA_MANEJO", "CLAVE",
-    "PUNTCONS", "ANOCONST", "EDAD", "ACONCONS", "AREA_CONST",
+    "PUNTCONS", "ANOCONST", "EDAD_2023", "EDAD", "ACONCONS", "AREA_CONST",
     "VTER_CAT_BASE", "VTER_CAT_PROYECTADO", "VTER_COM_BASE", "VTER_COM_PROYECTADO",
     "ORIGEN_TERRENO_LIQ", "INCREMENTO_TERRENO_PCT",
     "VANEXO",
@@ -1648,7 +1661,7 @@ COLUMNAS_EXCEL_DETALLE = [
     "DIF_VALORCONS_COM", "VARIACION_VALORCONS_COM_PCT",
     "VM2_CAT_VIGENCIA", "VM2_CAT_LIQ", "DIF_CAT_ABS", "VARIACION_CAT_PCT",
     "RANGO_VM2", "RANGO_ANEXO", "RANGO_CONS_TOTAL", "RANGO_TERR", "RANGO_AVALUO",
-    "VM2_COM_VIGENCIA", "VM2_COM_LIQ", "DIF_COM_ABS", "VARIACION_COM_PCT",
+    "VM2_COM_VIGENCIA", "AFECTADOS_2023", "VM2_COM_LIQ", "DIF_COM_ABS", "VARIACION_COM_PCT",
     "AVALUO_CAT_VIGENCIA", "AVALUO_CAT_LIQ",
     "DIF_AVALUO_CAT", "VARIACION_AVALUO_CAT_PCT",
     "AVALUO_COM_VIGENCIA", "AVALUO_COM_LIQ",
@@ -2159,7 +2172,8 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
                 "N_CONST_PREDIO", "CON_ANEXO",
                 "COMUNA", "ZONA", "GRUPO_COMUNAS", "ESTRPRED",
                 "ACTUALIZACION",
-                "F_COMERCIAL", "USO_LADM", "CONDICION", "TABLA_ORIGEN",
+                "F_COMERCIAL", "CODIGO_ANTERIOR", "CODIGO_NUEVO",
+                "USO_LADM", "CONDICION", "TABLA_ORIGEN",
                 "TABLA_VALOR", "INST_LIQ_RESIDENCIAL", "ZHF", "TIPOLOGIA_ZHF",
                 "ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA",
                 "ESPECIAL", "PREDIO_ESPECIAL",
@@ -2182,6 +2196,17 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
                 "DIF_AVALUO_CAT", "VARIACION_AVALUO_CAT_PCT",
                 "AVALUO_COM_VIGENCIA", "AVALUO_COM_LIQ", "DIF_AVALUO_COM",
                 "VARIACION_AVALUO_COM_PCT"]
+        # Codigo anterior (base) y nuevo (homologado); el anexo lleva el suyo.
+        if {"DESTINOCONS", "DESTANEX"} <= set(d.columns):
+            def _cod(v):
+                n = pd.to_numeric(v, errors="coerce")
+                return n.round().astype("Int64").astype(str).str.zfill(3).replace("<NA>", "")
+            nuevo_c, nuevo_a = _cod(d["DESTINOCONS"]), _cod(d["DESTANEX"])
+            es_anexo = nuevo_c.isin(["000", ""]) & ~nuevo_a.isin(["000", ""])
+            d["CODIGO_NUEVO"] = nuevo_c.where(~es_anexo, nuevo_a)
+            if {"DESTINOCONS_2026", "DESTANEX_2026"} <= set(d.columns):
+                ant_c, ant_a = _cod(d["DESTINOCONS_2026"]), _cod(d["DESTANEX_2026"])
+                d["CODIGO_ANTERIOR"] = ant_c.where(~es_anexo & (ant_c != ""), ant_a)
         det = d[[c for c in cols if c in d.columns]].copy()
         det["RANGO_VARIACION"] = det["RANGO_VARIACION"].astype(str)
         det["RANGO_VM2"] = det["VARIACION_CAT_PCT"].apply(
@@ -2207,6 +2232,33 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
         det.to_parquet(CONFIG["parquet_detalle"], index=False)
         print(f"\n   Detalle fila a fila: {CONFIG['parquet_detalle']} "
               f"({len(det):,} construcciones)")
+
+        # Marca rural de la inversion de la tabla 2023 (AFECTADOS_2023). Es la
+        # de exportar_detalle.marcar_afectados_2023 y se calcula sobre el mismo
+        # universo del Excel del detalle (construcciones, anexos, parqueaderos y
+        # filas en $ 0), porque compara cada fila con la anterior y con menos
+        # filas daria otra cosa. Va al detalle y a los recortes de la app: por
+        # construccion, y por predio con 1 si alguna de sus construcciones lo
+        # esta. En lo urbano queda vacia.
+        try:
+            from exportar_detalle import armar_detalle
+            completo = armar_detalle()
+            marca = (completo.dropna(subset=["AFECTADOS_2023"])
+                     .assign(CONSTRUCCION_ID=lambda x: x["CONSTRUCCION_ID"].astype(str))
+                     .drop_duplicates("CONSTRUCCION_ID")
+                     .set_index("CONSTRUCCION_ID")["AFECTADOS_2023"])
+            det["AFECTADOS_2023"] = det["CONSTRUCCION_ID"].astype(str).map(marca)
+            det.to_parquet(CONFIG["parquet_detalle"], index=False)
+            if aval is not None and not aval.empty:
+                predios_af = set(det.loc[det["AFECTADOS_2023"] == 1, "ID_PREDIO"].astype(str))
+                aval["AFECTADOS_2023"] = (aval["ID_PREDIO"].astype(str).isin(predios_af)
+                                          .astype(int)
+                                          .where(aval["ZONA"].astype(str) == "RURAL"))
+            print(f"   Afectados por la inversion 2023 (rural): "
+                  f"{int((det['AFECTADOS_2023'] == 1).sum()):,} construcciones comparables "
+                  f"({int((completo['AFECTADOS_2023'] == 1).sum()):,} en todo el detalle)")
+        except Exception as e:                           # pragma: no cover
+            print(f"   (no se pudo calcular AFECTADOS_2023: {e})")
 
         if CONFIG["excel_detalle"]:
             ruta_det = os.path.join(
@@ -2242,6 +2294,9 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
                     # filtra por ella: una que cambio de tipologia no compara lo
                     # mismo en las dos vigencias.
                     "CAMBIO_TIPOLOGIA",
+                    # Solo rural: afectada por la inversion de la tabla 2023.
+                    # Es una marca 0/1; la app filtra por ella.
+                    "AFECTADOS_2023",
                     "PUNTCONS",
                     "VALORCONS_CAT_VIGENCIA", "VALORCONS_CAT_LIQ",
                     "VARIACION_VALORCONS_CAT_PCT",
@@ -2263,6 +2318,9 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
                            # Esta NO es la de la construccion dominante: marca 1
                            # si CUALQUIERA de las del predio cambio de zona.
                            "CAMBIO_TIPOLOGIA",
+                           # 1 si CUALQUIERA de las del predio esta afectada
+                           # por la inversion de la tabla 2023 (solo rural).
+                           "AFECTADOS_2023",
                            "VALORCONS_CAT_VIGENCIA", "VALORCONS_CAT_LIQ",
                            "VARIACION_VALORCONS_CAT_PCT",
                            "VALORCONS_COM_VIGENCIA", "VALORCONS_COM_LIQ",
