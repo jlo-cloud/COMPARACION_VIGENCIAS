@@ -191,16 +191,30 @@ def perfil_predios(d: pd.DataFrame) -> pd.DataFrame:
                .str.replace(r"\.0$", "", regex=True).str.zfill(3))
     tabla = d["TABLA_ORIGEN"].astype(str)
     uso = d["USO_LADM"].astype(str) if "USO_LADM" in d.columns else pd.Series("", index=d.index)
+    rural = pd.to_numeric(d["COMUNA"], errors="coerce") > 22
+    residencial = (tabla.str.startswith(("T1_RESIDENCIAL", "T2_EDIFICIOS"))
+                   | uso.str.startswith(("Apartamentos", "Vivienda")))
+    # Donde la liquidacion usa el estrato: la vivienda urbana (T1 sin ZHF
+    # valida va por estrato) y el garaje sencillo de la T12, que sin estrato
+    # toma el uso de la ZHF (11-16 residencial, 21-22 comercial) y con otro
+    # uso no tiene regla. La vivienda rural va por el uso de la ZHF rural
+    # (reglas_rurales): no necesita estrato.
+    act = (d["ACTIVIDAD"].astype(str).str.strip() if "ACTIVIDAD" in d.columns
+           else pd.Series("", index=d.index))
+    garaje_sin_regla = (tabla.str.startswith("T12") & destino.isin(["007", "008"])
+                        & (d["TIPO_PARQ"].astype(str).eq("Sencillo") if "TIPO_PARQ" in d.columns else False)
+                        & ~act.isin(["11", "12", "13", "14", "15", "16", "21", "22"]))
     x = pd.DataFrame({
         "ID_PREDIO": d["ID_PREDIO"],
         "PARQUEADERO": destino.isin(["007", "008", "036", "037"]) & ~d["ES_ANEXO"],
         "MODELO": tabla.eq("MODELO"),
         "ESPECIAL": tabla.isin(["ESPECIALES", "ESPECIAL"]),
-        "RESIDENCIAL": tabla.str.startswith(("T1_RESIDENCIAL", "T2_EDIFICIOS"))
-                       | uso.str.startswith(("Apartamentos", "Vivienda")),
+        "RESIDENCIAL": residencial,
+        # La vivienda rural no usa estrato; el garaje de la T12 si, tambien en lo rural.
+        "USA_ESTRATO": (residencial & ~rural) | garaje_sin_regla,
     })
     g = x.groupby("ID_PREDIO", sort=False)
-    f = g[["PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL"]].any()
+    f = g[["PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL", "USA_ESTRATO"]].any()
     if "ESTRPRED" in d.columns:
         f["ESTRPRED"] = pd.to_numeric(d.groupby("ID_PREDIO", sort=False)["ESTRPRED"].first(),
                                       errors="coerce").fillna(0).astype(int)
@@ -260,7 +274,7 @@ def aprobar(p: pd.DataFrame, e: pd.DataFrame, perfil: pd.DataFrame = None) -> pd
     t.loc[t["AVALUO_LIQ"].isna(), "_merge"] = "right_only"
 
     # Perfil del predio (las marcas del aprobador 2025).
-    banderas = ["PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL"]
+    banderas = ["PARQUEADERO", "MODELO", "ESPECIAL", "RESIDENCIAL", "USA_ESTRATO"]
     if perfil is not None:
         t = t.merge(perfil, on="ID_PREDIO", how="left")
     for c in banderas:
@@ -271,7 +285,7 @@ def aprobar(p: pd.DataFrame, e: pd.DataFrame, perfil: pd.DataFrame = None) -> pd
     t["MEJORA"] = t["CONDICION"].eq("2") | (t["CONDICION"].eq("5") & npn.str[-1:].ne("1"))
     t["TIPO_PREDIO"] = _tipo_predio(t)
     estrato = t["ESTRPRED"] if "ESTRPRED" in t.columns else pd.Series(np.nan, index=t.index)
-    t["REQUIERE_ESTRATO"] = np.where(t["RESIDENCIAL"] & estrato.eq(0), "SI", "NO")
+    t["REQUIERE_ESTRATO"] = np.where(t["USA_ESTRATO"] & estrato.eq(0), "SI", "NO")
     base = pd.to_numeric(t["AVALPRED_BASE"], errors="coerce")
     t["VAR_AVALUO"] = (num(t["AVALUO_LIQ"]) / base.where(base > 0) - 1).where(t["AVALUO_LIQ"].notna())
     t["RANGO_VARIACION"] = np.where(t["AVALUO_LIQ"].isna(), "SIN LIQUIDAR", _rango_variacion(t["VAR_AVALUO"]))
