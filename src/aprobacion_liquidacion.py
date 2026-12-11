@@ -75,7 +75,7 @@ CARPETA_SALIDA = RAIZ / "output" / "results" / "APROBACION_LIQUIDACION"
 
 # El orden de las columnas del detalle por predio (las que existan).
 COLUMNAS = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "CONDICION", "CASO", "TIPO_PREDIO",
-            "ESTADO", "MOTIVO", "VALIDACIONES",
+            "REGLA_AVALUO", "ESTADO", "MOTIVO", "VALIDACIONES",
             "AVALUO_LIQ", "AVALPRED_SISTEMAS", "DIFERENCIA",
             "TERRENO_LIQ", "VTER_SISTEMAS", "DIF_TERRENO",
             "CONSTRUCCIONES_LIQ", "VCONST_SISTEMAS", "DIF_CONSTRUCCIONES",
@@ -549,7 +549,8 @@ def aprobar_tanda(tanda=None, comunas=None, salida=None):
     """Aprueba la liquidacion de output/versiones contra una tanda (por
     defecto la mas reciente). Devuelve la tabla por predio, o None si no hay
     tanda."""
-    from comparacion_vigencia import CONFIG, terreno_proyectado
+    from comparacion_vigencia import CONFIG
+    from avaluo_liquidacion import terreno_zhg
     if tanda is None:
         todas = tandas()
         if not todas:
@@ -569,7 +570,7 @@ def aprobar_tanda(tanda=None, comunas=None, salida=None):
     print(f"Tanda: {tanda.name} ({etiqueta}) | comunas: {', '.join(comunas)}")
     print(f"Universo de predios: {predio.name if predio else '(sin export_predio_zhf: solo los que tienen construcciones)'}")
     carpeta = Path(salida) if salida else CARPETA_SALIDA / etiqueta
-    return aprobar_y_escribir(ruta_liq, tanda, terreno_proyectado(), carpeta,
+    return aprobar_y_escribir(ruta_liq, tanda, terreno_zhg(), carpeta,
                               ruta_predio=str(predio) if predio else None, comunas=comunas,
                               ruta_base=str(RAIZ / "output" / "todas_las_construcciones.parquet"),
                               etiqueta=etiqueta)

@@ -53,9 +53,9 @@ INSUMOS = [
      "ZHF_ANTERIOR (cambio de tipologia) y la ZHF con que leen los modelos",
      lambda n, c: re.search(r"export_predio_\d{8}", n) is not None
      and _tiene(c, "ID_PREDIO", "ZHF", "NUMERO_PREDIAL_NACIONAL")),
-    ("terreno_proyectado", "Terreno proyectado 2027", False,
-     "El terreno del avaluo 2027 en la comparacion; sin el, cada predio conserva su VTER",
-     lambda n, c: _tiene(c, "ID_PREDIO", "VTERR_COM_2027", "inc")),
+    ("terreno_zhg", "Terreno ZHG 2027 (export_terreno_ZHG)", False,
+     "El terreno del avaluo 2027 (porciones con ZHG); sin el, cada predio conserva su VTER",
+     lambda n, c: _tiene(c, "ID_PREDIO", "AMETTERR", "VALOR_M2_SUELO")),
     ("zhg", "ZHG 2024-2025", False,
      "Valor del suelo de los modelos y de los escenarios",
      lambda n, c: _tiene(c, "ID_PREDIO", "ZHG_2024", "ZHG_2025")),
@@ -246,7 +246,7 @@ def validar(asignados: dict, modelos: bool = False, comunas_elegidas=None,
         if not valor:
             if clave in necesarios:
                 errores.append(f"Falta: {etiqueta}.")
-            elif clave == "terreno_proyectado":
+            elif clave == "terreno_zhg":
                 avisos.append(f"Sin {etiqueta}: en la comparacion cada predio conserva su VTER.")
             elif clave == "predio_anterior":
                 avisos.append(f"Sin {etiqueta}: no hay cambio de tipologia y los modelos leen la ZHF de la vigencia.")

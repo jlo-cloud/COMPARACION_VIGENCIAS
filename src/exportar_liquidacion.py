@@ -24,7 +24,8 @@ import numpy as np
 import pandas as pd
 
 import reglas_rurales
-from comparacion_vigencia import CONFIG, grupo_comunas, terreno_proyectado
+from comparacion_vigencia import CONFIG, grupo_comunas
+import avaluo_liquidacion
 from post_inconsistencias import motivo, motivo_cero
 
 # Formato de cada columna en el Excel.
@@ -73,7 +74,7 @@ COLUMNAS = [
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "TABLA_ORIGEN", TXT, "Tabla o metodo asignado"),
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "TABLA_VALOR", TXT, "Columna exacta del Excel de tablas de donde salio el VM2"),
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "INST_LIQ_RESIDENCIAL", ENT, "1 si es institucional (T5 a T8) liquidada con la tabla residencial (07, 14, 15, 20, 21 y rural, con ZHF residencial)"),
-    ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "METODO_LIQUIDACION", TXT, "TABLA + TERRENO, INTEGRAL o MIXTO"),
+    ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "METODO_LIQUIDACION", TXT, "TABLA + TERRENO, TABLA SIN TERRENO, INTEGRAL, MIXTO o SOLO ANEXOS"),
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "VM2_COM_LIQ", MON, "Valor de la tabla 2027, comercial ($/m2, o $/cupo en garajes)"),
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "FACTOR_AREA", DEC, "Factor de area de garajes y parqueaderos"),
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "VALORCONS_COM_LIQ", MON, "Valor comercial 2027 de la construccion (VM2 x area, o valor del cupo)"),
@@ -90,7 +91,7 @@ COLUMNAS = [
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_COMPLETO", ENT, "1 si todas las construcciones del predio tomaron valor (su avaluo 2027 esta completo)"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_TERRENO_CAT_VIGENCIA", MON, "Terreno catastral en la base hoy (VTER)"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_TERRENO_CAT_LIQ", MON, "Terreno catastral 2027: el proyectado x 0,7 donde el insumo lo trae; si no, el VTER"),
-    ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_ORIGEN_TERRENO", TXT, "PROYECTADO o BASE"),
+    ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_ORIGEN_TERRENO", TXT, "ZHG (export_terreno_ZHG), BASE (VTER de la base: alguna porcion sin ZHG) o SIN TERRENO (metodo INTEGRAL o TABLA SIN TERRENO)"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_CONSTRUCCIONES_CAT_VIGENCIA", MON, "Construcciones y anexos en la base hoy (VCONST + VANEXO)"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_CONSTRUCCIONES_CAT_LIQ", MON, "Suma del valor catastral 2027 de sus construcciones y anexos"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_AVALUO_CAT_VIGENCIA", MON, "Avaluo del predio en la base hoy (AVALPRED)"),
@@ -180,10 +181,12 @@ def armar() -> pd.DataFrame:
     d["PREDIO_CONSTRUCCIONES_CAT_LIQ"] = g["VALORCONS_CAT_LIQ"].transform("sum")
     vter = num("VTER").fillna(0)
     d["PREDIO_TERRENO_CAT_VIGENCIA"] = vter
-    t = terreno_proyectado()
-    proy = d["ID_PREDIO"].map(t["VTERR_COM_2027"]) if not t.empty else pd.Series(np.nan, index=d.index)
-    d["PREDIO_ORIGEN_TERRENO"] = np.where(proy.notna(), "PROYECTADO", "BASE")
-    d["PREDIO_TERRENO_CAT_LIQ"] = (proy * CONFIG["factor_comercial_terreno"]).fillna(vter)
+    # El terreno 2027 y si el metodo lo lleva: avaluo_liquidacion.
+    metodo = d["METODO_LIQUIDACION"] if "METODO_LIQUIDACION" in d.columns else pd.Series("", index=d.index)
+    ter = avaluo_liquidacion.terreno_liquidacion(d["ID_PREDIO"], vter, metodo,
+                                                 avaluo_liquidacion.terreno_zhg())
+    d["PREDIO_ORIGEN_TERRENO"] = ter["ORIGEN_TERRENO"]
+    d["PREDIO_TERRENO_CAT_LIQ"] = ter["TERRENO_CAT"]
     d["PREDIO_CONSTRUCCIONES_CAT_VIGENCIA"] = num("VCONST").fillna(0) + num("VANEXO").fillna(0)
     aval = num("AVALPRED")
     d["PREDIO_AVALUO_CAT_VIGENCIA"] = aval

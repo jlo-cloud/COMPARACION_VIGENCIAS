@@ -2208,26 +2208,13 @@ with hoja_reglas:
             f"{coma(FACTOR_COMERCIAL_ACT)} y las {n_resto} restantes por "
             f"{coma(FACTOR_COMERCIAL_RESTO)}. El terreno no distingue comuna: "
             f"siempre va por {coma(FACTOR_COMERCIAL_TERRENO)}. En el avalúo 2027 "
-            f"el terreno es el proyectado (VTERR_COM_2027 × 0,7, todavía no definitivo) "
-            f"donde el insumo lo trae; el predio que no está ahí conserva el "
-            f"VTER de la base. El valor de la "
+            f"el terreno sale de la ZHG nueva (preliminar): la suma de cada porción "
+            f"(área × valor del m² del suelo, ya comercial) × 0,7; si alguna porción "
+            f"del predio no tiene ZHG, conserva el VTER de la base. Los predios "
+            f"INTEGRAL y los de TABLA SIN TERRENO (informalidad) van sin terreno. "
+            f"El valor de la "
             f"liquidación 2027 no usa este factor: la tabla de valor da el "
             f"comercial y el catastral sale de multiplicarlo por 0,7.")
-
-        st.markdown("**Incremento del terreno proyectado por comuna**")
-        st.dataframe(
-            pd.DataFrame(INCREMENTO_TERRENO,
-                         columns=["COMUNA", "GRUPO", "PREDIOS", "INCREMENTO"]),
-            width="stretch", hide_index=True,
-            column_config={
-                "COMUNA": st.column_config.TextColumn(width="small"),
-                "GRUPO": st.column_config.TextColumn(width="small"),
-                "PREDIOS": st.column_config.NumberColumn(format="localized",
-                                                         width="small"),
-                "INCREMENTO": st.column_config.NumberColumn(format="%.0f %%",
-                                                            width="small")})
-        st.caption("VTERR_COM_2027 = VTER_COM_2026 × (1 + incremento de la "
-                   "comuna). Predios: los que trae el insumo de proyección.")
 
         st.divider()
         st.markdown("**Excepciones**")

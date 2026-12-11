@@ -119,12 +119,8 @@ CONFIG = {
     "comunas_5c": ["01", "09", "10", "11", "12"],
     "comunas_5c_n": ["07", "14", "15", "20", "21"],
 
-    # Terreno proyectado (VTERR_COM_2027, ya comercial) para el lado de la
-    # liquidacion; el catastral es ese valor x factor_comercial_terreno. El predio
-    # que no esta en el insumo -PH, las 5 faltantes, rural- conserva su VTER.
-    "insumo_terreno_proyectado": insumos.ruta("terreno_proyectado", str(
-        RAIZ / "input" / "export_liq" /
-        "insumo_proyección_comuna_valor_terreno_20260930.parquet")),
+    # El terreno de la liquidacion (ZHG y regla por metodo) lo arma
+    # avaluo_liquidacion.terreno_liquidacion.
 
     "comunas_act_2024_2025": [1, 2, 3, 4, 8, 9, 10, 11, 12, 17, 19, 22],
     "factor_comercial_act": 0.7,      # comunas actualizadas 2024-2025
@@ -606,19 +602,6 @@ def grupo_comunas(d: pd.DataFrame) -> pd.Series:
         index=d.index)
 
 
-def terreno_proyectado() -> pd.DataFrame:
-    """VTERR_COM_2027 (comercial) e inc (incremento de la comuna, fraccion)
-    por ID_PREDIO; vacia si el insumo no esta."""
-    ruta = CONFIG["insumo_terreno_proyectado"]
-    if not ruta or not os.path.exists(ruta):
-        print(f"   (sin insumo de terreno proyectado: la liquidacion usa VTER)")
-        return pd.DataFrame(columns=["VTERR_COM_2027", "inc"], dtype="float64")
-    t = pd.read_parquet(ruta, columns=["ID_PREDIO", "VTERR_COM_2027", "inc"])
-    t["ID_PREDIO"] = t["ID_PREDIO"].astype(str).str.strip()
-    return (t.drop_duplicates("ID_PREDIO").set_index("ID_PREDIO")
-             [["VTERR_COM_2027", "inc"]].astype("float64"))
-
-
 def crear_rango_variacion(valor, vigencia_base: int) -> str:
     """Clasifica una variacion porcentual con los rangos del detalle anterior."""
     if pd.isna(valor):
@@ -1007,24 +990,25 @@ def preparar_avaluo(d: pd.DataFrame) -> pd.DataFrame:
         anexo_liq = anexo
         anexo_liq_com = anexo / uni["F_COMERCIAL"]
 
-    # --- Terreno de la liquidacion: el proyectado donde lo hay ---------------
-    # El insumo ya viene comercial: el catastral sale de el, no al reves.
+    # --- Terreno de la liquidacion: lo arma avaluo_liquidacion -------------
+    # ZHG nueva (o el VTER de la base) y cero si el metodo no lleva terreno.
+    import avaluo_liquidacion
     f_ter = CONFIG["factor_comercial_terreno"]
-    insumo = terreno_proyectado()
-    id_predio = uni["ID_PREDIO"].astype(str).str.strip()
-    proy = id_predio.map(insumo["VTERR_COM_2027"])
+    metodo = (uni["METODO_LIQUIDACION"] if "METODO_LIQUIDACION" in uni.columns
+              else pd.Series("", index=uni.index))
+    ter = avaluo_liquidacion.terreno_liquidacion(
+        uni["ID_PREDIO"], uni["VTER"], metodo, avaluo_liquidacion.terreno_zhg())
     uni["VTER_CAT_BASE"] = uni["VTER"]
     uni["VTER_COM_BASE"] = uni["VTER"] / f_ter
-    uni["VTER_COM_PROYECTADO"] = proy.fillna(uni["VTER_COM_BASE"])
-    uni["VTER_CAT_PROYECTADO"] = (proy * f_ter).fillna(uni["VTER_CAT_BASE"])
-    uni["ORIGEN_TERRENO_LIQ"] = np.where(proy.notna(), "PROYECTADO", "BASE")
-    # El incremento de la comuna que trae el insumo, en puntos y redondeado a
-    # entero como en la tabla de tipologias (5 = 5%). Solo para leer: el
-    # terreno proyectado usa el inc exacto.
-    uni["INCREMENTO_TERRENO_PCT"] = (id_predio.map(insumo["inc"]) * 100).round(
-        0).where(proy.notna())
-    print(f"   Terreno proyectado: {int(proy.notna().sum()):,} de "
-          f"{len(uni):,} predios; el resto conserva VTER")
+    uni["VTER_COM_PROYECTADO"] = ter["TERRENO_COM"]
+    uni["VTER_CAT_PROYECTADO"] = ter["TERRENO_CAT"]
+    uni["ORIGEN_TERRENO_LIQ"] = ter["ORIGEN_TERRENO"]
+    # Cuanto cambia el terreno frente a la base, en puntos enteros (5 = 5%).
+    uni["INCREMENTO_TERRENO_PCT"] = (
+        (uni["VTER_CAT_PROYECTADO"] / uni["VTER_CAT_BASE"] - 1) * 100).round(0).where(
+        ter["ORIGEN_TERRENO"].eq("ZHG") & (uni["VTER_CAT_BASE"] > 0))
+    print(f"   Terreno 2027: " + ", ".join(
+        f"{k} {v:,}" for k, v in ter["ORIGEN_TERRENO"].value_counts().items()))
 
     # --- Catastral: los tres componentes tal como los trae la base ----------
     uni["AVALUO_CAT_VIGENCIA"] = uni["VTER_CAT_BASE"] + uni["VALORCONS"] + anexo
@@ -1546,10 +1530,10 @@ DICCIONARIO_DETALLE = [
      "igual a ACONCONS; en los anexos es el area del anexo (ACONANEX)"),
     ("VTER_CAT_BASE", "Terreno catastral 2026: el VTER de la base", "de la base"),
     ("VTER_COM_BASE", "Terreno comercial 2026: VTER / 0.7", "calculado"),
-    ("VTER_CAT_PROYECTADO", "Terreno catastral 2027: VTERR_COM_2027 del insumo de proyeccion x 0.7; sin el, VTER_CAT_BASE", "calculado"),
-    ("VTER_COM_PROYECTADO", "Terreno comercial 2027: VTERR_COM_2027 del insumo tal cual; sin el, VTER_COM_BASE", "calculado"),
-    ("ORIGEN_TERRENO_LIQ", "PROYECTADO si el terreno 2027 salio del insumo; BASE si conserva el de la base", "calculado"),
-    ("INCREMENTO_TERRENO_PCT", "Incremento % de la comuna aplicado al terreno proyectado (inc del insumo); vacio si el terreno 2027 es el de la base", "insumo de proyeccion"),
+    ("VTER_CAT_PROYECTADO", "Terreno catastral 2027: suma de VALOTERR (AMETTERR x VALOR_M2_SUELO) del export_terreno_ZHG x 0.7; si alguna porcion no tiene ZHG, VTER_CAT_BASE; 0 si el metodo es INTEGRAL o TABLA SIN TERRENO", "calculado"),
+    ("VTER_COM_PROYECTADO", "Terreno comercial 2027: suma de VALOTERR del export_terreno_ZHG; si alguna porcion no tiene ZHG, VTER_COM_BASE; 0 si el metodo es INTEGRAL o TABLA SIN TERRENO", "calculado"),
+    ("ORIGEN_TERRENO_LIQ", "ZHG, BASE (alguna porcion sin ZHG) o SIN TERRENO (INTEGRAL / INFORMAL)", "calculado"),
+    ("INCREMENTO_TERRENO_PCT", "Variacion % del terreno catastral 2027 (ZHG) frente al VTER de la base; vacio si no sale de la ZHG", "calculado"),
     ("VANEXO", "Valor de los anexos del predio (catastral)",
      "de la base; es el total del predio, no el de una fila de anexo"),
     ("VALORCONS", "Valor de la construccion HOY (catastral)", "de la base"),

@@ -126,10 +126,10 @@ def correr(carpeta: Path) -> int:
         if man.get("tipo_corrida") == "liquidacion":
             # El avaluo de cada predio y su aprobacion contra Sistemas.
             import avaluo_liquidacion
-            from comparacion_vigencia import CONFIG as CONFIG_VIG, terreno_proyectado
+            from comparacion_vigencia import CONFIG as CONFIG_VIG
             import insumos as _ins
             avaluo_liquidacion.correr(CONFIG_VIG["parquet_liquidacion"], man["insumos"]["export_liquidacion"],
-                                      terreno_proyectado(), carpeta / "salidas",
+                                      avaluo_liquidacion.terreno_zhg(), carpeta / "salidas",
                                       ruta_predio=man["insumos"]["predio_zhf"], comunas=man.get("comunas"),
                                       ruta_base=_ins.base_construcciones("./output/todas_las_construcciones.parquet"))
         estado = "OK"

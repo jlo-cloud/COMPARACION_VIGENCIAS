@@ -69,6 +69,11 @@ def _n(s):
 def terreno_2027() -> pd.DataFrame:
     """Un predio por fila con el terreno de la ZHG nueva."""
     t = pd.read_parquet(RUTA_TERRENO)
+    # La entrega del 11/12 (tarde) llama ZHGETERR a la ZHG y no trae VALOTERR.
+    if "ZHG" not in t.columns and "ZHGETERR" in t.columns:
+        t["ZHG"] = t["ZHGETERR"]
+    if "VALOTERR" not in t.columns:
+        t["VALOTERR"] = _n(t["AMETTERR"]) * _n(t["VALOR_M2_SUELO"])
     t["ID_PREDIO"] = t["ID_PREDIO"].astype(str).str.strip()
     t["CON_VALOR"] = _n(t["VALOR_M2_SUELO"]).gt(0)
     t["VALOTERR"] = _n(t["VALOTERR"]).fillna(0)
