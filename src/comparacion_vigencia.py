@@ -1455,6 +1455,7 @@ DICCIONARIO_DETALLE = [
      "7C y 10C juntas, la 17C. 'sin grupo' son las rurales"),
     ("ESTRPRED", "Estrato del predio", "de la base; 0 donde no viene"),
     ("TIPOUSO", "Tipo de uso del predio", "tal como viene en el export"),
+    ("TIPOUSO_AJUSTADO", "Tipo de uso ajustado", "segun el uso principal del predio"),
     ("ACTUALIZACION", "Si la comuna se actualizo en 2024-2025", ""),
     ("F_COMERCIAL", "Factor con que se pasa el catastral a comercial",
      "0.7 en comunas actualizadas 2024-2025, 0.6 en las demas"),
@@ -1640,7 +1641,7 @@ DICCIONARIO_DETALLE = [
 COLUMNAS_EXCEL_DETALLE = [
     "ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "N_CONST_PREDIO",
     "COMUNA", "CORREGIMIENTO", "ZONA", "ESTRPRED",
-    "CODIGO_ANTERIOR", "CODIGO_NUEVO", "USO_LADM", "CONDICION", "TIPOUSO",
+    "CODIGO_ANTERIOR", "CODIGO_NUEVO", "USO_LADM", "CONDICION", "TIPOUSO", "TIPOUSO_AJUSTADO",
     "GRUPO_COMUNAS", "TABLA_ORIGEN", "TABLA_VALOR", "INST_LIQ_RESIDENCIAL",
     # Lo que quedo en $ 0 tambien va al Excel, marcado: no entra a la app ni a
     # los resumenes (el R lo excluye), pero el detalle queda completo.

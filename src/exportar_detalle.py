@@ -87,7 +87,7 @@ def completar_codigos(det: pd.DataFrame) -> pd.DataFrame:
     sin ellos, asi que se toman de la liquidacion por CONSTRUCCION_ID, con la
     misma regla: el anexo lleva su propio codigo."""
     cols = ["CONSTRUCCION_ID", "DESTINOCONS_2026", "DESTANEX_2026", "DESTINOCONS", "DESTANEX",
-            "TIPOUSO"]
+            "TIPOUSO", "TIPOUSO_AJUSTADO"]
     liq = (pd.read_parquet(CONFIG["parquet_liquidacion"], columns=cols)
              .drop_duplicates("CONSTRUCCION_ID").set_index("CONSTRUCCION_ID"))
 
@@ -108,7 +108,8 @@ def completar_codigos(det: pd.DataFrame) -> pd.DataFrame:
         vacio = actual.isin(["", "0", "nan", "None", "<NA>"])
         det[col] = actual.where(~vacio, ids.map(serie).fillna("")).to_numpy()
     # Tipo de uso del predio tal como viene en la base, de la liquidacion.
-    det["TIPOUSO"] = ids.map(liq["TIPOUSO"].astype(str).replace({"nan": "", "None": ""})).fillna("").to_numpy()
+    for col in ("TIPOUSO", "TIPOUSO_AJUSTADO"):
+        det[col] = ids.map(liq[col].astype(str).replace({"nan": "", "None": ""})).fillna("").to_numpy()
     return det
 
 

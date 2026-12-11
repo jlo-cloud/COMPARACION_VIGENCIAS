@@ -49,6 +49,7 @@ COLUMNAS = [
     ("DATOS DEL PREDIO", "CONDICION", TXT, "Condicion del predio (posicion 22 del numero predial): 0 no PH, 5 mejora, 8 condominio, 9 PH"),
     ("DATOS DEL PREDIO", "ESTRPRED", ENT, "Estrato del predio"),
     ("DATOS DEL PREDIO", "TIPOUSO", TXT, "Tipo de uso del predio segun el export"),
+    ("DATOS DEL PREDIO", "TIPOUSO_AJUSTADO", TXT, "Tipo de uso ajustado segun el uso principal del predio"),
     ("DATOS DEL PREDIO", "ZHF", TXT, "Zona homogenea fisica del predio"),
     ("DATOS DEL PREDIO", "TIPOLOGIA_ZHF", TXT, "Ultimos 3 digitos de la ZHF (urbano)"),
     ("DATOS DEL PREDIO", "CLASIFICACION_SUELO", TXT, "Rural: primer digito de la ZHF"),
@@ -99,7 +100,7 @@ COLUMNAS = [
 NOMBRES = [c for _, c, _, _ in COLUMNAS]
 
 LEER = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "CONCONS",
-        "CONSANEX", "COMUNA", "DIREPRED", "ZHF", "TIPOLOGIA_ZHF", "ESTRPRED", "CONDICION", "TIPOUSO",
+        "CONSANEX", "COMUNA", "DIREPRED", "ZHF", "TIPOLOGIA_ZHF", "ESTRPRED", "CONDICION", "TIPOUSO", "TIPOUSO_AJUSTADO",
         "AREAPRED", "DESTINOCONS_2026", "DESTANEX_2026", "DESTINOCONS", "DESTANEX", "USO_LADM",
         "TIPOANEXO", "TIPO_PARQ", "PUNTCONS", "TPISCONS", "ANOCONST", "AREA_CONST",
         "CAMBIO_RECONOCIMIENTO", "TABLA_ORIGEN", "TABLA_RURAL", "MOTIVO_RURAL",
