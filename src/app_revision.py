@@ -49,7 +49,7 @@ RUTA_DET = RAIZ / "output" / "versiones" / "V2" / "COMPARACION_VIGENCIA_DETALLE.
 
 V_BASE, V_LIQ = 2026, 2027
 EDITABLES = ["REVISADO", "OBSERVACION"]
-VISTAS = ["🗺️ Resumen por comuna", "🔎 Detalle y revisión"]
+VISTAS = ["🗺️ Resumen por comuna", "🔎 Detalle y revisión", "🌱 Suelo (ZHG)"]
 
 
 # ---------------------------------------------------------------------------
@@ -532,7 +532,16 @@ for col, op in (("F_ESPECIAL", f_esp), ("F_CAMBIO_ZHF", f_zhf), ("F_CAMBIO_FISIC
 
 vista = st.segmented_control("Vista", VISTAS, default=VISTAS[0], key="vista",
                              label_visibility="collapsed") or VISTAS[0]
-if d.empty:
+if vista == VISTAS[2]:
+    # No depende de los filtros de la barra: es el suelo, predio por predio.
+    import vista_zhg
+    if vista_zhg.RUTA_PREDIOS.exists():
+        _p = pd.read_parquet(vista_zhg.RUTA_PREDIOS)
+        _c = vista_zhg.centroides(_p)
+        vista_zhg.mostrar(None, _c, predios=_p, clave="zhg_rev")
+    else:
+        vista_zhg.mostrar(None, None)
+elif d.empty:
     st.info("Ninguna fila cumple los filtros de la barra lateral.")
 elif vista == VISTAS[0]:
     vista_resumen(d, zona, b)

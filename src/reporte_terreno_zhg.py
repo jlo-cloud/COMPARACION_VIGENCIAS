@@ -34,6 +34,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from comparacion_vigencia import CONFIG  # noqa: E402
 import avaluo_liquidacion as al  # noqa: E402
+import vista_zhg  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[1]
 ENTRADA = RAIZ / "input" / "export_liq"
@@ -97,7 +98,7 @@ def terreno_2027() -> pd.DataFrame:
 def predios() -> pd.DataFrame:
     cols = ["ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "COMUNA", "DIREPRED", "CMINPRED",
             "TIPOPRED", "ESTRPRED", "AREAPRED", "ARECPRED", "AVALPRED", "VIGEPRED",
-            "VTER", "VCONST", "VANEXO"]
+            "VTER", "VCONST", "VANEXO", "LATITUDE", "LONGITUDE"]
     p = pd.read_parquet(RUTA_PREDIO, columns=cols)
     p["ID_PREDIO"] = p["ID_PREDIO"].astype(str).str.strip()
     p = p.drop_duplicates("ID_PREDIO")
@@ -231,7 +232,25 @@ def anteriores(p, t):
     for c in ["PROTECCION_2024", "PROTECCION_2025", "PROTECCION_2027"]:
         d[c] = np.where(d[c], "SI", "NO")
     d["VTER_2026_M2"] = (d["VTER"] / d["AREA_TERRENO"]).where((d["VTER"] > 0) & (d["AREA_TERRENO"] > 0))
+    d["ZHG"] = d["ZHG_2027_PRINCIPAL"].fillna("")
+    d["REVISAR"] = vista_zhg.marcar_revisar(d)
     return d
+
+
+def publicar_app(d, fecha):
+    """Lo que leen las apps: el agrupado y los centroides (sin identificadores)
+    en la carpeta de la version, y los predios (con identificadores) en
+    output/results, que no sale del equipo."""
+    act = d[d["GRUPO_ACT"].isin(["Act. 2024", "Act. 2025"])]
+    carpeta = Path(CONFIG["parquet_publico"]).parent
+    etiqueta = f"{fecha[6:]}/{fecha[4:6]}/{fecha[:4]}"
+    z = vista_zhg.agregar(act).assign(FECHA_ASIGNACION=etiqueta)
+    z.to_parquet(carpeta / vista_zhg.NOMBRE_ZONAS, index=False)
+    vista_zhg.centroides(act).to_parquet(carpeta / vista_zhg.NOMBRE_CENTROS, index=False)
+    SALIDA.mkdir(parents=True, exist_ok=True)
+    act.assign(FECHA_ASIGNACION=etiqueta).to_parquet(
+        vista_zhg.RUTA_PREDIOS, index=False)
+    return carpeta / vista_zhg.NOMBRE_ZONAS
 
 
 def pond(d, por, ant="VM2_ANTERIOR"):
@@ -376,6 +395,7 @@ def main():
     d = anteriores(p, t)
     a3 = comparacion_actualizaciones(d, fecha)
     a2, c22 = comparacion_c22(d, fecha)
+    a4 = publicar_app(d, fecha)
     liq = df[df["LIQUIDABLE"]]
     print(f"Preliquidacion: {len(liq):,} de {len(df):,} predios liquidables")
     print(resumen(liq, ["GRUPO_ACT"]).to_string(index=False))
@@ -383,6 +403,7 @@ def main():
     print(f"Comparacion con las actualizaciones: {a3}")
     print(f"Comuna 22: {len(c22):,} predios; {c22['CAMBIO_PROTECCION'].value_counts().to_dict()}")
     print(f"   {a2}")
+    print(f"Para las apps: {a4}")
 
 
 if __name__ == "__main__":

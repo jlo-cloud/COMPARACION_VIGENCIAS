@@ -1212,8 +1212,9 @@ def resumen(d: pd.DataFrame, col: str,
 
 
 # La revision con identificadores es otra app, solo local: src/app_revision.py.
-hoja_tablas, hoja_graf, hoja_detalle, hoja_anexos, hoja_reglas = st.tabs(
-    ["📊 Tablas", "📈 Gráficos", "🔎 Detalle", "🧱 Anexos y parqueaderos", "📋 Reglas"])
+hoja_tablas, hoja_graf, hoja_detalle, hoja_anexos, hoja_reglas, hoja_zhg = st.tabs(
+    ["📊 Tablas", "📈 Gráficos", "🔎 Detalle", "🧱 Anexos y parqueaderos", "📋 Reglas",
+     "🌱 Suelo (ZHG)"])
 
 # Todo se arma una sola vez aca arriba: las tres hojas y el Excel leen de estos
 # mismos objetos, asi no hay dos sitios calculando lo mismo y desviandose.
@@ -2290,3 +2291,23 @@ st.caption(
 # esto la memoria del despliegue (1 GB) sube de clic en clic hasta tumbar la app.
 import gc
 gc.collect()
+
+
+# --- Suelo (ZHG): la asignacion nueva frente a las actualizaciones 2024-2025.
+# Solo el agrupado sin identificadores (ver src/vista_zhg.py); no depende de
+# los filtros de la barra lateral.
+@st.cache_data
+def _zhg_publicado(ruta_z: str, ruta_c: str, marca: float):
+    return pd.read_parquet(ruta_z), (pd.read_parquet(ruta_c) if Path(ruta_c).exists() else None)
+
+
+with hoja_zhg:
+    import vista_zhg
+    _con_zhg = [v for v in VERSIONES if ruta_version(v, vista_zhg.NOMBRE_ZONAS).exists()]
+    if not _con_zhg:
+        vista_zhg.mostrar(None, None)
+    else:
+        _rz = ruta_version(_con_zhg[-1], vista_zhg.NOMBRE_ZONAS)
+        _rc = ruta_version(_con_zhg[-1], vista_zhg.NOMBRE_CENTROS)
+        _zonas, _centros = _zhg_publicado(str(_rz), str(_rc), _rz.stat().st_mtime)
+        vista_zhg.mostrar(_zonas, _centros, clave="zhg_pub")

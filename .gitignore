@@ -56,6 +56,11 @@
 !/output/versiones/*/RURAL_REGLAS.parquet
 # Ejercicio comparativo institucional vs residencial 7C: sin identificadores.
 !/output/versiones/*/EJERCICIO_INSTITUCIONAL_RESIDENCIAL.parquet
+# Suelo (ZHG): la asignacion nueva frente a 2024-2025, agrupada por comuna,
+# zona y proteccion (conteos, areas y sumas), y un punto por zona con 5 o mas
+# predios para el mapa. Sin ID_PREDIO, numero predial ni coordenadas de predios.
+!/output/versiones/*/ZHG_ZONAS.parquet
+!/output/versiones/*/ZHG_CENTROIDES.parquet
 # Que tablas de valor se entregaron en cada version: solo nombres y X.
 !/output/versiones/TABLAS_POR_VERSION.parquet
 # Limites de comunas y corregimientos para el mapa de la app (solo poligonos
