@@ -543,6 +543,20 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# Ventana inicial (src/inicio.py): Comparacion de vigencias o Sensibilidad. La
+# eleccion va en la URL (?vista=...). Despues del acceso: no se muestra nada a
+# quien no entro.
+import inicio  # noqa: E402
+VISTA = inicio.vista_elegida()
+if VISTA is None:
+    inicio.ventana_inicial(V_BASE, V_LIQ)
+    st.stop()
+inicio.boton_inicio()
+if VISTA == inicio.SENSIBILIDAD:
+    import vista_sensibilidad  # noqa: E402
+    vista_sensibilidad.mostrar(VERSIONES, ruta_version, NOMBRE_PREDIO, V_BASE, V_LIQ)
+    st.stop()
+
 
 # =====================================================================
 # DATOS
