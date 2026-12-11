@@ -188,123 +188,217 @@ def _ir_al_detalle(cod: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Vista 1: resumen por comuna
+# Vista 1: resumen (cuanto vale, cuanto va a valer y que varia mas)
 # ---------------------------------------------------------------------------
-def resumen_por_comuna(d: pd.DataFrame, b: str) -> pd.DataFrame:
-    """Una fila por comuna. Construccion: suma de las construcciones con valor
-    (sin las pendientes de modelo ni las que estan en $ 0). Terreno y avaluo:
-    una vez por predio, de los predios con avaluo en las dos vigencias."""
-    con = d[~d["F_EN_CERO"]]
-    g_con = con.groupby("COMUNA").agg(
-        CONS_B=(f"VALORCONS_{b}_VIGENCIA", "sum"), CONS_L=(f"VALORCONS_{b}_LIQ", "sum"))
-    pred = (d[d[f"AVALUO_{b}_VIGENCIA"].gt(0) & d[f"AVALUO_{b}_LIQ"].gt(0)]
-            .drop_duplicates("ID_PREDIO"))
-    g_pred = pred.groupby("COMUNA").agg(
-        TERR_B=(f"VTER_{b}_BASE", "sum"), TERR_L=(f"VTER_{b}_PROYECTADO", "sum"),
-        AVAL_B=(f"AVALUO_{b}_VIGENCIA", "sum"), AVAL_L=(f"AVALUO_{b}_LIQ", "sum"),
-        AVAL_MED=(f"AVALUO_{b}_LIQ", "median"))
-    g_cnt = d.groupby("COMUNA").agg(PREDIOS=("ID_PREDIO", "nunique"),
-                                    FILAS=("CONSTRUCCION_ID", "size"),
-                                    PEND=("F_PENDIENTE_MODELO", "sum"))
-    t = g_cnt.join(g_con, how="left").join(g_pred, how="left").fillna(
-        {"CONS_B": 0, "CONS_L": 0, "TERR_B": 0, "TERR_L": 0, "AVAL_B": 0, "AVAL_L": 0})
-    tot = t.sum(numeric_only=True)
-    tot["AVAL_MED"] = pred[f"AVALUO_{b}_LIQ"].median() if not pred.empty else np.nan
-    tot["PREDIOS"] = d["ID_PREDIO"].nunique()
-    t.loc["TOTAL"] = tot
-    for k in ("CONS", "TERR", "AVAL"):
-        t[f"{k}_VAR"] = _var(t[f"{k}_L"], t[f"{k}_B"])
+AZUL_TXT, ROJO_TXT, GRIS_TXT = "#1565C0", "#C62828", "#5f6368"
+COMPONENTES = [("TERR", "Terreno"), ("CONS", "Construcción"), ("ANEX", "Anexos"),
+               ("AVAL", "Avalúo")]
+# Rangos de variacion por predio (en %), de la mayor baja a la mayor subida.
+CORTES = [-np.inf, -50, -20, -5, -0.05, 0.05, 5, 10, 20, 50, 100, np.inf]
+RANGOS = ["Baja más de 50 %", "Baja 20 a 50 %", "Baja 5 a 20 %", "Baja hasta 5 %",
+          "Sin cambio", "Sube hasta 5 %", "Sube 5 a 10 %", "Sube 10 a 20 %",
+          "Sube 20 a 50 %", "Sube 50 a 100 %", "Sube más de 100 %"]
+NUEVO = f"Sin valor en {V_BASE}"
+CSS = """<style>
+.tarjeta{border:1px solid #e0e3e7;border-radius:10px;padding:10px 14px;height:100%}
+.t-tit{font-size:.82rem;color:#5f6368;margin-bottom:2px}
+.t-val{font-size:1.25rem;font-weight:700;line-height:1.3;white-space:nowrap}
+.t-sub{font-size:.85rem;margin-top:2px}
+</style>"""
+
+
+def _color(v) -> str:
+    if pd.isna(v) or abs(v) < 0.05:
+        return GRIS_TXT
+    return AZUL_TXT if v > 0 else ROJO_TXT
+
+
+def _tarjeta(col, titulo: str, valor: str, sub: str = "", color: str = "#202124",
+             color_sub: str = GRIS_TXT) -> None:
+    col.markdown(f'<div class="tarjeta"><div class="t-tit">{titulo}</div>'
+                 f'<div class="t-val" style="color:{color}">{valor}</div>'
+                 f'<div class="t-sub" style="color:{color_sub}">{sub}</div></div>',
+                 unsafe_allow_html=True)
+
+
+def _corto(v) -> str:
+    """$ 56.034.130.240.822 -> "≈ 56,0 billones" (para leerlo de un vistazo)."""
+    if pd.isna(v):
+        return ""
+    for div, txt in ((1e12, "billones"), (1e9, "mil millones"), (1e6, "millones")):
+        if abs(v) >= div:
+            return "≈ " + f"{v / div:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + f" {txt}"
+    return ""
+
+
+def _pesos_dif(v) -> str:
+    return "" if pd.isna(v) else ("+" if v > 0 else "") + _pesos(v).replace("$ -", "-$ ")
+
+
+def por_predio(d: pd.DataFrame, b: str) -> pd.DataFrame:
+    """Una fila por predio con terreno, construccion (convencionales) y anexos
+    (T10) de las dos vigencias; el avaluo es la suma de los tres. CERO: tiene
+    alguna construccion en $ 0 en la liquidacion (pendiente de modelo u otra):
+    no se compara, para no mostrar bajas que no son."""
+    an = d["TABLA_ORIGEN"].astype(str).eq("T10_ANEXOS").to_numpy()
+    vb = pd.to_numeric(d[f"VALORCONS_{b}_VIGENCIA"], errors="coerce").fillna(0).to_numpy()
+    vl = pd.to_numeric(d[f"VALORCONS_{b}_LIQ"], errors="coerce").fillna(0).to_numpy()
+    x = pd.DataFrame({"ID_PREDIO": d["ID_PREDIO"].to_numpy(), "COMUNA": d["COMUNA"].to_numpy(),
+                      "TERR_B": pd.to_numeric(d[f"VTER_{b}_BASE"], errors="coerce").fillna(0).to_numpy(),
+                      "TERR_L": pd.to_numeric(d[f"VTER_{b}_PROYECTADO"], errors="coerce").fillna(0).to_numpy(),
+                      "CONS_B": np.where(an, 0, vb), "CONS_L": np.where(an, 0, vl),
+                      "ANEX_B": np.where(an, vb, 0), "ANEX_L": np.where(an, vl, 0),
+                      "CERO": d["F_EN_CERO"].to_numpy()})
+    g = x.groupby("ID_PREDIO", sort=False)
+    p = pd.concat([g[["COMUNA", "TERR_B", "TERR_L"]].first(),
+                   g[["CONS_B", "CONS_L", "ANEX_B", "ANEX_L"]].sum(), g["CERO"].any()], axis=1)
+    p["AVAL_B"] = p["TERR_B"] + p["CONS_B"] + p["ANEX_B"]
+    p["AVAL_L"] = p["TERR_L"] + p["CONS_L"] + p["ANEX_L"]
+    return p
+
+
+def _rango(b: pd.Series, l: pd.Series) -> pd.Series:
+    """El rango de variacion de cada predio; vacio si no tiene el componente."""
+    var = pd.Series(_var(l.to_numpy(), b.to_numpy()), index=b.index)
+    r = pd.cut(var, CORTES, labels=RANGOS).astype(object)
+    r = r.where(b > 0, np.where(l > 0, NUEVO, None))
+    return r
+
+
+def _estilo_var(v):
+    return f"color:{_color(v)};font-weight:600" if pd.notna(v) else ""
+
+
+def resumen_por_comuna(p: pd.DataFrame) -> pd.DataFrame:
+    t = p.groupby("COMUNA").agg(PREDIOS=("AVAL_B", "size"),
+                                **{f"{k}_{s}": (f"{k}_{s}", "sum")
+                                   for k, _ in COMPONENTES for s in "BL"})
+    t.loc["TOTAL"] = t.sum(numeric_only=True)
+    for k, _ in COMPONENTES:
+        t[f"{k}_VAR"] = _var(t[f"{k}_L"].to_numpy(), t[f"{k}_B"].to_numpy())
     return t
 
 
 def vista_resumen(d: pd.DataFrame, zona: str, b: str) -> None:
     nombre = "comuna" if zona == "URBANO" else "corregimiento"
-    t = resumen_por_comuna(d, b)
-    tot = t.loc["TOTAL"]
+    st.markdown(CSS, unsafe_allow_html=True)
+    todos = por_predio(d, b)
+    p = todos[~todos["CERO"] & todos["AVAL_B"].gt(0)]
+    fuera = todos[todos["CERO"]]
+    tot = {k: (p[f"{k}_B"].sum(), p[f"{k}_L"].sum()) for k, _ in COMPONENTES}
+    ab, al = tot["AVAL"]
+    var = (al / ab - 1) * 100 if ab else np.nan
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric(f"Construcción {V_LIQ}", _pesos(tot["CONS_L"]),
-              f"{_pct(tot['CONS_VAR'])} vs {V_BASE}", delta_color="off")
-    k2.metric(f"Terreno {V_LIQ}", _pesos(tot["TERR_L"]),
-              f"{_pct(tot['TERR_VAR'])} vs {V_BASE}", delta_color="off")
-    k3.metric(f"Avalúo {V_LIQ}", _pesos(tot["AVAL_L"]),
-              f"{_pct(tot['AVAL_VAR'])} vs {V_BASE}", delta_color="off")
-    k4.metric("Pendientes de modelo", _n(tot["PEND"]),
-              f"de {_n(tot['FILAS'])} filas", delta_color="off",
-              help="Construcciones de PH integral que esperan el valor del modelo. "
-                   "No entran en los totales hasta que el modelo las liquide.")
+    # --- Lo primero: cuanto vale, cuanto va a valer y cuanto varia ---------
+    base_txt = "catastral" if b == "CAT" else "comercial"
+    st.markdown(f"#### Avalúo total {V_BASE} y {V_LIQ} ({base_txt})")
+    c1, c2, c3, c4 = st.columns([3, 3, 3, 2])
+    _tarjeta(c1, f"Cuánto vale ({V_BASE})", _pesos(ab), _corto(ab))
+    _tarjeta(c2, f"Cuánto va a valer ({V_LIQ})", _pesos(al), _corto(al))
+    _tarjeta(c3, "Variación", _pct(var), f"{_pesos_dif(al - ab)} ({_corto(al - ab)})",
+             color=_color(var), color_sub=_color(var))
+    _tarjeta(c4, "Predios comparados", _n(len(p)),
+             f"{_n(len(fuera))} fuera: construcción en $ 0")
+    st.caption(f"Solo predios con avalúo en {V_BASE} y todas sus construcciones con valor en "
+               f"{V_LIQ}. Los que tienen alguna construcción en $ 0 (pendientes de modelo u "
+               "otras) no se comparan. Rojo: baja · azul: sube.")
+
+    # --- Que varia mas ------------------------------------------------------
+    st.markdown("#### Qué varía más: terreno, construcción o anexos")
+    dif_total = al - ab
+    comp = pd.DataFrame([{
+        "Componente": n, f"{V_BASE}": tot[k][0], f"{V_LIQ}": tot[k][1],
+        "Diferencia": tot[k][1] - tot[k][0],
+        "Variación %": (tot[k][1] / tot[k][0] - 1) * 100 if tot[k][0] else np.nan,
+        "Peso en la variación %": ((tot[k][1] - tot[k][0]) / dif_total * 100
+                                   if dif_total and k != "AVAL" else np.nan),
+    } for k, n in COMPONENTES])
+    st.dataframe(
+        comp.style.format({f"{V_BASE}": _pesos, f"{V_LIQ}": _pesos, "Diferencia": _pesos_dif,
+                           "Variación %": _pct, "Peso en la variación %": lambda v: _pct(v, False)})
+            .map(_estilo_var, subset=["Variación %"])
+            .map(lambda v: f"color:{_color(v)}" if pd.notna(v) else "", subset=["Diferencia"])
+            .apply(lambda f: ["font-weight:700" if f["Componente"] == "Avalúo" else ""] * len(f),
+                   axis=1),
+        hide_index=True, width="stretch")
+    mayor = comp[comp["Componente"] != "Avalúo"].assign(
+        _a=lambda x: x["Diferencia"].abs()).sort_values("_a", ascending=False).iloc[0]
+    st.caption(f"Lo que más mueve el avalúo es **{mayor['Componente'].lower()}** "
+               f"({_pesos_dif(mayor['Diferencia'])}, {_pct(mayor['Variación %'])}). "
+               "Peso en la variación: qué parte de la diferencia total aporta cada componente.")
+
+    # --- Rangos ---------------------------------------------------------------
+    st.markdown("#### Rangos de variación por predio")
+    como = st.segmented_control("Mostrar", ["Predios", "% de predios"], default="Predios",
+                                key="rangos_como") or "Predios"
+    rangos = pd.DataFrame({n: _rango(p[f"{k}_B"], p[f"{k}_L"]).value_counts()
+                           for k, n in COMPONENTES}).reindex(RANGOS + [NUEVO]).fillna(0)
+    rangos = rangos[["Avalúo", "Terreno", "Construcción", "Anexos"]]
+    if como == "% de predios":
+        rangos = rangos / rangos.sum().replace(0, np.nan) * 100
+        fmt = lambda v: _pct(v, False)  # noqa: E731
+    else:
+        fmt = _n
+    color_fila = {r: (ROJO_TXT if r.startswith("Baja") else AZUL_TXT if r.startswith("Sube")
+                      else GRIS_TXT) for r in rangos.index}
+    st.dataframe(
+        rangos.rename_axis("Rango").reset_index().style
+        .format(fmt, subset=list(rangos.columns))
+        .apply(lambda f: [f"color:{color_fila[f['Rango']]}"] * len(f), axis=1),
+        hide_index=True, width="stretch", height=(len(rangos) + 1) * 35 + 3)
+    st.caption("Cada columna cuenta los predios que tienen ese componente (los anexos, solo "
+               f"los predios con anexos). {NUEVO}: el componente aparece en {V_LIQ}.")
 
     # --- Mapa ---
-    st.markdown(f"**Mapa de Cali · valor mediano por {nombre}**")
-    c1, c2 = st.columns(2)
-    unidad = c1.segmented_control("Por", ["Predio", "Construcción"], default="Predio",
-                                  key="map_unidad",
-                                  help="Predio: avalúo del predio (terreno + construcción). "
-                                       "Construcción: valor total de cada construcción.")
-    valor = c2.segmented_control("Valor", [f"Mediana {V_BASE}", f"Mediana {V_LIQ}", "Variación"],
-                                 default=f"Mediana {V_LIQ}", key="map_valor")
-    unidad, valor = unidad or "Predio", valor or f"Mediana {V_LIQ}"
-    if unidad == "Predio":
-        x = (d[d[f"AVALUO_{b}_VIGENCIA"].gt(0) | d[f"AVALUO_{b}_LIQ"].gt(0)]
-             .drop_duplicates("ID_PREDIO"))
-        cb, cl, cv = f"AVALUO_{b}_VIGENCIA", f"AVALUO_{b}_LIQ", f"VARIACION_AVALUO_{b}_PCT"
-    else:
-        x = d[~d["F_EN_CERO"]]
-        cb, cl, cv = f"VALORCONS_{b}_VIGENCIA", f"VALORCONS_{b}_LIQ", f"VARIACION_VALORCONS_{b}_PCT"
-    g = x.groupby("COMUNA")
-    med_b = g[cb].apply(lambda s: s[s > 0].median())
-    med_l = g[cl].apply(lambda s: s[s > 0].median())
-    med_v = g[cv].median()
-    tooltip = pd.DataFrame({f"Mediana {V_BASE}": med_b.map(_pesos),
-                            f"Mediana {V_LIQ}": med_l.map(_pesos),
-                            "Variación mediana": med_v.map(_pct),
-                            "Predios": t["PREDIOS"].drop("TOTAL").map(_n),
-                            "Pendientes de modelo": t["PEND"].drop("TOTAL").map(_n)})
-    titulo = f"{valor} · {unidad.lower()}"
-    # Una sola escala de azul (claro = menor, oscuro = mayor) para todo.
-    if valor == "Variación":
-        cod = mapa_comunas.dibujar(med_v, zona, escala="azul", titulo=titulo,
-                                   formato=_pct, tooltip=tooltip, clave="mapa_resumen")
+    t = resumen_por_comuna(p)
+    st.markdown(f"#### Mapa de Cali · por {nombre}")
+    valor = st.segmented_control(
+        "Valor", ["Variación del avalúo", f"Avalúo mediano {V_BASE}", f"Avalúo mediano {V_LIQ}"],
+        default="Variación del avalúo", key="map_valor") or "Variación del avalúo"
+    g = p.groupby("COMUNA")
+    med_b, med_l = g["AVAL_B"].median(), g["AVAL_L"].median()
+    tooltip = pd.DataFrame({f"Avalúo {V_BASE}": t["AVAL_B"].drop("TOTAL").map(_pesos),
+                            f"Avalúo {V_LIQ}": t["AVAL_L"].drop("TOTAL").map(_pesos),
+                            "Variación": t["AVAL_VAR"].drop("TOTAL").map(_pct),
+                            "Predios": t["PREDIOS"].drop("TOTAL").map(_n)})
+    if valor == "Variación del avalúo":
+        cod = mapa_comunas.dibujar(t["AVAL_VAR"].drop("TOTAL"), zona, escala="rojo_azul",
+                                   titulo=valor, formato=_pct, tooltip=tooltip,
+                                   clave="mapa_resumen")
     else:
         serie = med_b if valor.endswith(str(V_BASE)) else med_l
-        tope = float(pd.concat([med_b, med_l]).max()) if not serie.dropna().empty else None
-        cod = mapa_comunas.dibujar(serie, zona, escala="azul", titulo=titulo,
-                                   formato=_pesos, tooltip=tooltip, tope=tope,
+        cod = mapa_comunas.dibujar(serie, zona, escala="azul", titulo=valor, formato=_pesos,
+                                   tooltip=tooltip, tope=float(pd.concat([med_b, med_l]).max()),
                                    clave="mapa_resumen")
-    st.caption(f"Clic en una {nombre} para abrir su detalle. Sin color: sin datos con los "
-               "filtros. La escala de las medianas es la misma para 2026 y 2027.")
+    st.caption(f"Clic en una {nombre} para abrir su detalle. Variación: rojo baja, azul sube.")
     if cod:
         _ir_al_detalle(cod)
 
-    # --- Tabla ---
-    st.markdown(f"**Cuánto vale y cuánto va a quedar, por {nombre}**")
-    st.caption("Construcción: suma de las construcciones con valor en la liquidación "
-               "(sin pendientes de modelo ni las que quedan en $ 0). Terreno y avalúo: "
-               f"una vez por predio, de los predios con avalúo en {V_BASE} y {V_LIQ}. "
-               "Seleccione una fila para abrir su detalle.")
+    # --- Tabla por comuna ---
+    st.markdown(f"#### Por {nombre}")
     vista = pd.DataFrame({
         nombre.capitalize(): [i if i == "TOTAL" else _etiqueta(i, zona) for i in t.index],
         "Predios": t["PREDIOS"].to_numpy(),
-        f"Construcción {V_BASE}": t["CONS_B"].to_numpy(),
-        f"Construcción {V_LIQ}": t["CONS_L"].to_numpy(),
-        "Var. construcción %": t["CONS_VAR"].to_numpy(),
-        f"Terreno {V_BASE}": t["TERR_B"].to_numpy(),
-        f"Terreno {V_LIQ}": t["TERR_L"].to_numpy(),
-        "Var. terreno %": t["TERR_VAR"].to_numpy(),
         f"Avalúo {V_BASE}": t["AVAL_B"].to_numpy(),
         f"Avalúo {V_LIQ}": t["AVAL_L"].to_numpy(),
-        "Var. avalúo %": t["AVAL_VAR"].to_numpy(),
-        f"Avalúo mediano {V_LIQ}": t["AVAL_MED"].to_numpy(),
-        "Pendientes de modelo": t["PEND"].to_numpy(),
+        "Diferencia": (t["AVAL_L"] - t["AVAL_B"]).to_numpy(),
+        "Var. avalúo": t["AVAL_VAR"].to_numpy(),
+        "Var. terreno": t["TERR_VAR"].to_numpy(),
+        "Var. construcción": t["CONS_VAR"].to_numpy(),
+        "Var. anexos": t["ANEX_VAR"].to_numpy(),
     })
-    dinero = st.column_config.NumberColumn(format="$ %,.0f")
-    porc = st.column_config.NumberColumn(format="%+.1f %%")
-    cfg = {c: dinero for c in vista.columns if c.startswith(("Construcción", "Terreno", "Avalúo"))}
-    cfg.update({c: porc for c in vista.columns if c.startswith("Var.")})
-    cfg.update({"Predios": st.column_config.NumberColumn(format="%,d"),
-                "Pendientes de modelo": st.column_config.NumberColumn(format="%,d")})
-    sel = st.dataframe(vista, hide_index=True, width="stretch", column_config=cfg,
-                       on_select="rerun", selection_mode="single-row", key="tabla_resumen")
+    vars_ = [c for c in vista.columns if c.startswith("Var.")]
+    estilo = (vista.style
+              .format({f"Avalúo {V_BASE}": _pesos, f"Avalúo {V_LIQ}": _pesos,
+                       "Diferencia": _pesos_dif, "Predios": _n, **{c: _pct for c in vars_}})
+              .map(_estilo_var, subset=vars_)
+              .map(lambda v: f"color:{_color(v)}" if pd.notna(v) else "", subset=["Diferencia"])
+              .apply(lambda f: ["font-weight:700" if f.iloc[0] == "TOTAL" else ""] * len(f),
+                     axis=1))
+    st.caption("Seleccione una fila para abrir su detalle.")
+    sel = st.dataframe(estilo, hide_index=True, width="stretch", on_select="rerun",
+                       selection_mode="single-row", key="tabla_resumen",
+                       height=(len(vista) + 1) * 35 + 3)
     filas = sel.selection.rows if sel else []
     if filas and t.index[filas[0]] != "TOTAL":
         _ir_al_detalle(t.index[filas[0]])
@@ -506,15 +600,16 @@ with st.sidebar:
                      key="f_rec",
                      help="Construcciones a las que Reconocimiento les corrigió uso, puntaje, "
                           "área, pisos o año (cruce por ID_PREDIO + área).")
-    # Solo rural: en lo urbano no hay marca y el filtro no se ofrece.
-    f_afe = "Todos"
-    if zona == "RURAL":
-        f_afe = st.radio("Afectados por la inversión de la tabla 2023", opciones,
-                         horizontal=True, key="f_afe",
-                         help="AFECTADOS_2023 = 1: en la liquidación rural 2023 la "
-                              "construcción quedó con un valor por m² menor que el de "
-                              "otra del mismo uso con menor puntaje (la tabla baja al "
-                              "empezar cada tipología).")
+    # La marca solo existe en lo rural; en lo urbano el filtro se ve pero no aplica.
+    f_afe = st.radio("Afectados liquidación 2023", opciones, horizontal=True, key="f_afe",
+                     disabled=zona != "RURAL",
+                     help="AFECTADOS_2023 = 1: en la liquidación rural 2023 la "
+                          "construcción quedó con un valor por m² menor que el de "
+                          "otra del mismo uso con menor puntaje (la tabla baja al "
+                          "empezar cada tipología). Solo hay en lo rural.")
+    if zona != "RURAL":
+        f_afe = "Todos"
+        st.caption("Afectados 2023: solo aplica en la zona rural.")
     sin = [n for n, c in (("físicos", "F_CAMBIO_FISICO"),
                           ("de reconocimiento", "F_CAMBIO_RECONOCIMIENTO"))
            if not base[c].any()]

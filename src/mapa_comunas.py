@@ -24,6 +24,7 @@ RUTA_LIMITES = (Path(__file__).resolve().parent.parent / "output"
 BLANCO, AZUL, NARANJA = (247, 247, 247), (33, 102, 172), (230, 97, 1)
 GRIS = [208, 213, 221, 160]
 AZUL_CLARO, AZUL_OSCURO = (222, 235, 247), (8, 48, 107)
+ROJO = (198, 40, 40)
 
 
 @st.cache_data
@@ -46,7 +47,8 @@ def dibujar(valores: pd.Series, zona: str, *, escala: str = "divergente",
     """
     valores: un numero por codigo de comuna ("01".."22", "51".."65").
     escala: "divergente" (azul baja, blanco 0, naranja sube; con raiz cuadrada
-        para que las variaciones chicas no queden blancas) o "secuencial"
+        para que las variaciones chicas no queden blancas), "rojo_azul" (igual,
+        con rojo si baja y azul si sube) o "secuencial"
         (de blanco a color_final, de 0 a tope) o "azul" (una sola escala de
         azul claro a azul oscuro, del menor al mayor valor; sirve tambien para
         variaciones con negativos).
@@ -64,14 +66,16 @@ def dibujar(valores: pd.Series, zona: str, *, escala: str = "divergente",
     valores.index = valores.index.astype(str).str.zfill(2)
     validos = valores.dropna()
 
-    if escala == "divergente":
+    if escala in ("divergente", "rojo_azul"):
+        # rojo_azul: rojo si baja, azul si sube (variaciones de la liquidacion).
+        baja, sube = (ROJO, AZUL) if escala == "rojo_azul" else (AZUL, NARANJA)
         tope = tope or max(float(validos.abs().max()) if not validos.empty else 1, 1)
         extremos = (-tope, 0, tope)
-        grad = (AZUL, BLANCO, NARANJA)
+        grad = (baja, BLANCO, sube)
 
         def color(v):
             t = max(-1.0, min(1.0, v / tope))
-            return _mezcla(BLANCO, NARANJA if t > 0 else AZUL, abs(t) ** .5)
+            return _mezcla(BLANCO, sube if t > 0 else baja, abs(t) ** .5)
     elif escala == "azul":
         bajo = float(validos.min()) if not validos.empty else 0.0
         alto = tope if tope is not None else (float(validos.max()) if not validos.empty else 1.0)
