@@ -14,6 +14,7 @@ import os
 import time
 from datetime import datetime
 
+import numpy as np
 import pandas as pd
 
 import reglas_rurales
@@ -71,7 +72,7 @@ def filas_en_cero(columnas) -> pd.DataFrame:
     sin_comp = crear_rango_variacion(None, CONFIG["vigencia_base"])
     for c in ("RANGO_VM2", "RANGO_ANEXO", "RANGO_CONS_TOTAL", "RANGO_TERR", "RANGO_AVALUO"):
         out[c] = sin_comp
-    for c in ("ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA",
+    for c in ("ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA_ZHF",
               "USO_ZHF", "CLAVE", "ORIGEN_TERRENO_LIQ"):
         out[c] = ""
     out["EN_CERO"] = 1
@@ -86,9 +87,13 @@ def completar_codigos(det: pd.DataFrame) -> pd.DataFrame:
     detalle; los anexos, parqueaderos y filas en $ 0 se arman aparte y llegan
     sin ellos, asi que se toman de la liquidacion por CONSTRUCCION_ID, con la
     misma regla: el anexo lleva su propio codigo."""
+    import pyarrow.parquet as pq
+    hay = set(pq.read_schema(CONFIG["parquet_liquidacion"]).names)
+    marcas = {"INTEGRAL_ESPECIAL": "INTEGRAL_ESP_2026", "INFORMALIDAD": "INFORMALIDAD",
+              "CAMBIO_FISICO": "CAMBIO_FISICO", "CAMBIO_RECONOCIMIENTO": "CAMBIO_RECONOCIMIENTO"}
     cols = ["CONSTRUCCION_ID", "DESTINOCONS_2026", "DESTANEX_2026", "DESTINOCONS", "DESTANEX",
-            "TIPOUSO", "TIPOUSO_AJUSTADO"]
-    liq = (pd.read_parquet(CONFIG["parquet_liquidacion"], columns=cols)
+            "TIPOUSO", "TIPOUSO_AJUSTADO", "METODO_LIQUIDACION"] + list(marcas.values())
+    liq = (pd.read_parquet(CONFIG["parquet_liquidacion"], columns=[c for c in cols if c in hay])
              .drop_duplicates("CONSTRUCCION_ID").set_index("CONSTRUCCION_ID"))
 
     def _cod(v):
@@ -108,8 +113,60 @@ def completar_codigos(det: pd.DataFrame) -> pd.DataFrame:
         vacio = actual.isin(["", "0", "nan", "None", "<NA>"])
         det[col] = actual.where(~vacio, ids.map(serie).fillna("")).to_numpy()
     # Tipo de uso del predio tal como viene en la base, de la liquidacion.
-    for col in ("TIPOUSO", "TIPOUSO_AJUSTADO"):
+    for col in ("TIPOUSO", "TIPOUSO_AJUSTADO", "METODO_LIQUIDACION"):
         det[col] = ids.map(liq[col].astype(str).replace({"nan": "", "None": ""})).fillna("").to_numpy()
+    # Marcas 0/1 de la construccion, de la liquidacion.
+    for col, origen in marcas.items():
+        v = liq[origen] if origen in liq.columns else pd.Series(dtype=float)
+        det[col] = ids.map(pd.to_numeric(v, errors="coerce").fillna(0).astype(int)).fillna(0).astype(int).to_numpy()
+    return det
+
+
+_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUTA_ZHG_ANTERIORES = os.path.join(_RAIZ, "input", "otros", "ZHG_2024_2025.parquet")
+
+
+def completar_predio(det: pd.DataFrame) -> pd.DataFrame:
+    """Variables del predio en todas las filas, por ID_PREDIO: las del
+    export_predio_ZHG mas reciente (direccion, destino, tipo, areas, ZHG 2027,
+    ZHF y proteccion 2024-2026), el m2 de suelo 2027 ponderado de las porciones
+    del terreno y el de las ZHG 2024 y 2025."""
+    import glob
+    import avaluo_liquidacion as al
+    ids = det["ID_PREDIO"].astype(str).str.strip()
+    archivos = sorted(glob.glob(os.path.join(_RAIZ, "input", "export_liq", "export_predio_ZHG_*.parquet")))
+    if archivos:
+        import pyarrow.parquet as pq
+        hay = set(pq.read_schema(archivos[-1]).names)
+        cols = ["ID_PREDIO", "DIREPRED", "CMINPRED", "TIPOPRED", "AREAPRED", "ARECPRED", "ZHG",
+                "PORCENTAJE", "ZHF_2024", "ZHF_2025", "ZHF_2026",
+                "PROTEGIDO_2024", "PROTEGIDO_2025", "PROTEGIDO_2026"]
+        p = pd.read_parquet(archivos[-1], columns=[c for c in cols if c in hay])
+        p["ID_PREDIO"] = p["ID_PREDIO"].astype(str).str.strip()
+        orden = pd.to_numeric(p.get("PORCENTAJE"), errors="coerce") if "PORCENTAJE" in p else 0
+        p = (p.assign(_o=orden).sort_values("_o", ascending=False)
+              .drop_duplicates("ID_PREDIO").set_index("ID_PREDIO").rename(columns={"ZHG": "ZHG_2027"}))
+        for c in p.columns:
+            if c.startswith("PROTEGIDO_"):
+                p[c] = p[c].map({True: "V", False: "F", "True": "V", "False": "F"}).fillna("")
+        for c in ("DIREPRED", "CMINPRED", "TIPOPRED", "AREAPRED", "ARECPRED", "ZHG_2027",
+                  "ZHF_2024", "ZHF_2025", "ZHF_2026", "PROTEGIDO_2024", "PROTEGIDO_2025",
+                  "PROTEGIDO_2026"):
+            if c in p.columns:
+                v = ids.map(p[c])
+                det[c] = v.to_numpy() if c in ("AREAPRED", "ARECPRED") else v.fillna("").astype(str).replace(
+                    {"nan": "", "None": "", "<NA>": ""}).to_numpy()
+        print(f"   Variables del predio: {os.path.basename(archivos[-1])}")
+    t = al.terreno_zhg()
+    if not t.empty:
+        vm2 = (t["TERRENO_COM_ZHG"] / t["AREA_TERRENO"]).where(t["AREA_TERRENO"] > 0)
+        det["VM2_SUELO_2027"] = ids.map(vm2).round(0).to_numpy()
+    if os.path.exists(RUTA_ZHG_ANTERIORES):
+        z = pd.read_parquet(RUTA_ZHG_ANTERIORES, columns=["ID_PREDIO", "ZHG_2024", "ZHG_2025"])
+        z = z.assign(ID_PREDIO=z["ID_PREDIO"].astype(str).str.strip()).drop_duplicates(
+            "ID_PREDIO").set_index("ID_PREDIO")
+        for a in ("2024", "2025"):
+            det[f"VM2_SUELO_{a}"] = ids.map(pd.to_numeric(z[f"ZHG_{a}"], errors="coerce")).to_numpy()
     return det
 
 
@@ -134,6 +191,8 @@ def marcar_afectados_2023(det: pd.DataFrame) -> pd.DataFrame:
     marca = ((r["COD"] == ant["COD"]) & ~(r["EDAD"] < ant["EDAD"])
              & (r["PUNT"] > ant["PUNT"]) & (r["VM2"] < ant["VM2"])).astype(int)
     det["AFECTADOS_2023"] = marca.reindex(det.index)
+    # En el Excel se llama AFECTADOS_LIQ_2023 (afectados de la liquidacion 2023).
+    det["AFECTADOS_LIQ_2023"] = det["AFECTADOS_2023"]
     return det
 
 
@@ -149,7 +208,8 @@ def armar_detalle() -> pd.DataFrame:
     print(f"   (lo dejo la corrida del {hecho:%Y-%m-%d %H:%M})")
     det = pd.read_parquet(origen)
     # En el Excel la actividad de la ZHF se llama USO_ZHF
-    det = det.rename(columns={"ACTIVIDAD_ECONOMICA": "USO_ZHF"})
+    det = det.rename(columns={"ACTIVIDAD_ECONOMICA": "USO_ZHF",
+                              "CAMBIO_TIPOLOGIA": "CAMBIO_TIPOLOGIA_ZHF"})
 
     # Los anexos (T10) y parqueaderos (T12) no pasan por la comparacion
     # principal -no tienen puntaje y se valoran por clave o por cupo-, pero van
@@ -206,6 +266,7 @@ def armar_detalle() -> pd.DataFrame:
     cols_det = [c for c in COLUMNAS_EXCEL_DETALLE if c in det.columns]
     det = pd.concat([det[cols_det], filas[cols_det], cero[cols_det]], ignore_index=True)
     det = completar_codigos(det)
+    det = completar_predio(det)
     det["CORREGIMIENTO"] = reglas_rurales.corregimiento(det["COMUNA"]).to_numpy()
     # Edad de la construccion en 2027 (anio de construccion valido: 1800 a 2027)
     anio = pd.to_numeric(det.get("ANOCONST"), errors="coerce")

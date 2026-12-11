@@ -1000,26 +1000,26 @@ def preparar_avaluo(d: pd.DataFrame) -> pd.DataFrame:
         uni["ID_PREDIO"], uni["VTER"], metodo, avaluo_liquidacion.terreno_zhg())
     uni["VTER_CAT_BASE"] = uni["VTER"]
     uni["VTER_COM_BASE"] = uni["VTER"] / f_ter
-    uni["VTER_COM_PROYECTADO"] = ter["TERRENO_COM"]
-    uni["VTER_CAT_PROYECTADO"] = ter["TERRENO_CAT"]
+    uni["VTER_COM_LIQ"] = ter["TERRENO_COM"]
+    uni["VTER_CAT_LIQ"] = ter["TERRENO_CAT"]
     uni["ORIGEN_TERRENO_LIQ"] = ter["ORIGEN_TERRENO"]
     # Cuanto cambia el terreno frente a la base, en puntos enteros (5 = 5%).
     uni["INCREMENTO_TERRENO_PCT"] = (
-        (uni["VTER_CAT_PROYECTADO"] / uni["VTER_CAT_BASE"] - 1) * 100).round(0).where(
+        (uni["VTER_CAT_LIQ"] / uni["VTER_CAT_BASE"] - 1) * 100).round(0).where(
         ter["ORIGEN_TERRENO"].eq("ZHG") & (uni["VTER_CAT_BASE"] > 0))
     print(f"   Terreno 2027: " + ", ".join(
         f"{k} {v:,}" for k, v in ter["ORIGEN_TERRENO"].value_counts().items()))
 
     # --- Catastral: los tres componentes tal como los trae la base ----------
     uni["AVALUO_CAT_VIGENCIA"] = uni["VTER_CAT_BASE"] + uni["VALORCONS"] + anexo
-    uni["AVALUO_CAT_LIQ"] = (uni["VTER_CAT_PROYECTADO"] + uni["VALORCONS_CAT_LIQ"]
+    uni["AVALUO_CAT_LIQ"] = (uni["VTER_CAT_LIQ"] + uni["VALORCONS_CAT_LIQ"]
                              + anexo_liq)
 
     # --- Comercial: cada componente dividido por su factor -------------------
     f_com = uni["F_COMERCIAL"]
     uni["AVALUO_COM_VIGENCIA"] = (uni["VTER_COM_BASE"] + anexo / f_com
                                   + uni["VALORCONS"] / f_com)
-    uni["AVALUO_COM_LIQ"] = (uni["VTER_COM_PROYECTADO"] + anexo_liq_com
+    uni["AVALUO_COM_LIQ"] = (uni["VTER_COM_LIQ"] + anexo_liq_com
                              + uni["VALORCONS_COM_LIQ"])
 
     # --- Valor construido del predio, en las dos bases -----------------------
@@ -1494,7 +1494,29 @@ DICCIONARIO_DETALLE = [
      "venga marcada para que el predio quede marcado, y el 1 aparece en todas "
      "sus construcciones. Cuenta tambien las especiales que no llegan al "
      "reporte. Tampoco cambia como se liquida"),
-    ("CAMBIO_TIPOLOGIA", "1 si la tipologia cambio, 0 si no, SIN COMPARACION "
+    ("METODO_LIQUIDACION", "Metodo de liquidacion del predio: TABLA + TERRENO, TABLA SIN TERRENO, INTEGRAL, MIXTO o SOLO ANEXOS",
+     "Liquidacion_tablas: INTEGRAL si todas sus construcciones son integrales (modelo, parqueaderos T12, especial integral); MIXTO si mezcla integral y tabla; TABLA SIN TERRENO si alguna es informal"),
+    ("INTEGRAL_ESPECIAL", "1 si la construccion es especial integral (el VM2 especial ya trae el suelo)", "INTEGRAL_ESP_2026 de la liquidacion"),
+    ("DIREPRED", "Direccion del predio", "export_predio_ZHG"),
+    ("CMINPRED", "Destino economico del predio", "export_predio_ZHG"),
+    ("TIPOPRED", "Tipo de predio", "export_predio_ZHG"),
+    ("AREAPRED", "Area del terreno del predio (m2)", "export_predio_ZHG"),
+    ("ARECPRED", "Area construida del predio (m2)", "export_predio_ZHG"),
+    ("ZHG_2027", "ZHG nueva del predio (la de mayor porcentaje)", "export_predio_ZHG"),
+    ("VM2_SUELO_2027", "Valor comercial del m2 de suelo 2027, ponderado por el area de las porciones",
+     "suma (AMETTERR x VALOR_M2_SUELO) / suma AMETTERR del export_terreno_ZHG"),
+    ("VM2_SUELO_2025", "Valor del m2 de suelo de la ZHG de la actualizacion 2025", "input/otros/ZHG_2024_2025"),
+    ("VM2_SUELO_2024", "Valor del m2 de suelo de la ZHG de la actualizacion 2024", "input/otros/ZHG_2024_2025"),
+    ("ZHF_2024", "ZHF del predio en 2024", "export_predio_ZHG"),
+    ("ZHF_2025", "ZHF del predio en 2025", "export_predio_ZHG"),
+    ("ZHF_2026", "ZHF del predio en 2026", "export_predio_ZHG"),
+    ("PROTEGIDO_2024", "V si el predio tenia suelo protegido en 2024, F si no, vacio si no aplica", "export_predio_ZHG"),
+    ("PROTEGIDO_2025", "V si el predio tenia suelo protegido en 2025, F si no, vacio si no aplica", "export_predio_ZHG"),
+    ("PROTEGIDO_2026", "V si el predio tenia suelo protegido en 2026, F si no, vacio si no aplica", "export_predio_ZHG"),
+    ("INFORMALIDAD", "1 si la construccion es informal (mejora en suelo ajeno)", "de la liquidacion"),
+    ("CAMBIO_FISICO", "1 si Cartografia mando el predio completo (caracteristicas_unidad)", "de la liquidacion"),
+    ("CAMBIO_RECONOCIMIENTO", "1 si Reconocimiento corrigio uso, puntaje, area, pisos o anio", "de la liquidacion"),
+    ("CAMBIO_TIPOLOGIA_ZHF", "1 si la tipologia de la ZHF cambio, 0 si no, SIN COMPARACION "
      "si no se puede comparar",
      "1 y 0 solo cuando las DOS tipologias existen. Si a alguna le falta "
      "-vacia o en cero- no hay con que comparar y dice SIN COMPARACION: no es "
@@ -1521,7 +1543,7 @@ DICCIONARIO_DETALLE = [
     ("ANOCONST", "Año de construcción", "de la base de construcciones, tal como llega"),
     ("EDAD_2023", "Solo rural: edad de la construcción a 2023 (2023 - ANOCONST), la de la liquidación de la actualización rural 2023", ""),
     ("EDAD", "Edad de la construcción en años, a 2027 (2027 - ANOCONST); vacía si no hay año válido", ""),
-    ("AFECTADOS_2023", "Solo rural: 1 si la construcción quedó afectada por la inversión de la tabla 2023",
+    ("AFECTADOS_LIQ_2023", "Solo rural: 1 si la construcción quedó afectada por la inversión de la tabla 2023",
      "Se ordena lo rural por CODIGO_ANTERIOR, EDAD_2023 y PUNTCONS y cada fila se compara con la anterior: "
      "mismo código, edad igual o mayor, puntaje mayor y VM2_COM_VIGENCIA menor. Vacía en lo urbano"),
     ("ACONCONS", "Area construida segun la base",
@@ -1530,8 +1552,8 @@ DICCIONARIO_DETALLE = [
      "igual a ACONCONS; en los anexos es el area del anexo (ACONANEX)"),
     ("VTER_CAT_BASE", "Terreno catastral 2026: el VTER de la base", "de la base"),
     ("VTER_COM_BASE", "Terreno comercial 2026: VTER / 0.7", "calculado"),
-    ("VTER_CAT_PROYECTADO", "Terreno catastral 2027: suma de VALOTERR (AMETTERR x VALOR_M2_SUELO) del export_terreno_ZHG x 0.7; si alguna porcion no tiene ZHG, VTER_CAT_BASE; 0 si el metodo es INTEGRAL o TABLA SIN TERRENO", "calculado"),
-    ("VTER_COM_PROYECTADO", "Terreno comercial 2027: suma de VALOTERR del export_terreno_ZHG; si alguna porcion no tiene ZHG, VTER_COM_BASE; 0 si el metodo es INTEGRAL o TABLA SIN TERRENO", "calculado"),
+    ("VTER_CAT_LIQ", "Terreno catastral 2027: suma de VALOTERR (AMETTERR x VALOR_M2_SUELO) del export_terreno_ZHG x 0.7; si alguna porcion no tiene ZHG, VTER_CAT_BASE; 0 si el metodo es INTEGRAL o TABLA SIN TERRENO", "calculado"),
+    ("VTER_COM_LIQ", "Terreno comercial 2027: suma de VALOTERR del export_terreno_ZHG; si alguna porcion no tiene ZHG, VTER_COM_BASE; 0 si el metodo es INTEGRAL o TABLA SIN TERRENO", "calculado"),
     ("ORIGEN_TERRENO_LIQ", "ZHG, BASE (alguna porcion sin ZHG) o SIN TERRENO (INTEGRAL / INFORMAL)", "calculado"),
     ("INCREMENTO_TERRENO_PCT", "Variacion % del terreno catastral 2027 (ZHG) frente al VTER de la base; vacio si no sale de la ZHG", "calculado"),
     ("VANEXO", "Valor de los anexos del predio (catastral)",
@@ -1594,7 +1616,7 @@ DICCIONARIO_DETALLE = [
     ("RANGO_AVALUO", "Rango de la variacion del avaluo catastral",
      "crear_rango_variacion() sobre VARIACION_AVALUO_CAT_PCT"),
     ("RANGO_TERR", "Rango de la variacion del terreno catastral 2027 contra "
-     "la vigencia", "crear_rango_variacion() sobre VTER_CAT_PROYECTADO / "
+     "la vigencia", "crear_rango_variacion() sobre VTER_CAT_LIQ / "
      "VTER_CAT_BASE - 1; el terreno que no esta en el insumo sale 'Igual a "
      "0%' y el que no tiene VTER en la base, '19. Sin comparacion'"),
     ("RANGO_ANEXO", "Rango de la variacion del valor del anexo",
@@ -1606,14 +1628,14 @@ DICCIONARIO_DETALLE = [
     ("AVALUO_CAT_VIGENCIA", "Avaluo catastral de la vigencia base",
      "VTER_CAT_BASE + VALORCONS + VANEXO"),
     ("AVALUO_CAT_LIQ", "Avaluo catastral que daria la liquidacion",
-     "VTER_CAT_PROYECTADO + VALORCONS_CAT_LIQ + VANEXO"),
+     "VTER_CAT_LIQ + VALORCONS_CAT_LIQ + VANEXO"),
     ("DIF_AVALUO_CAT", "Diferencia de avaluo catastral",
      "AVALUO_CAT_LIQ - AVALUO_CAT_VIGENCIA"),
     ("VARIACION_AVALUO_CAT_PCT", "Variacion del avaluo catastral (%)", ""),
     ("AVALUO_COM_VIGENCIA", "Avaluo comercial de la vigencia base",
      "VTER_COM_BASE + (VALORCONS + VANEXO) / F_COMERCIAL"),
     ("AVALUO_COM_LIQ", "Avaluo comercial que daria la liquidacion",
-     "VTER_COM_PROYECTADO + VALORCONS_COM_LIQ + VANEXO / F_COMERCIAL"),
+     "VTER_COM_LIQ + VALORCONS_COM_LIQ + VANEXO / F_COMERCIAL"),
     ("AVALPRED", "Avaluo del predio tal como lo trae la base",
      "control: deberia coincidir con AVALUO_CAT_VIGENCIA"),
     ("DIF_AVALUO_COM", "Diferencia de avaluo comercial",
@@ -1625,20 +1647,29 @@ DICCIONARIO_DETALLE = [
 COLUMNAS_EXCEL_DETALLE = [
     "ID_PREDIO", "NUMERO_PREDIAL_NACIONAL", "CONSTRUCCION_ID", "N_CONST_PREDIO",
     "COMUNA", "CORREGIMIENTO", "ZONA", "ESTRPRED",
+    # Del predio (export_predio_ZHG): exportar_detalle.completar_predio.
+    "DIREPRED", "CMINPRED", "TIPOPRED", "AREAPRED", "ARECPRED",
     "CODIGO_ANTERIOR", "CODIGO_NUEVO", "USO_LADM", "CONDICION", "TIPOUSO", "TIPOUSO_AJUSTADO",
     "GRUPO_COMUNAS", "TABLA_ORIGEN", "TABLA_VALOR", "INST_LIQ_RESIDENCIAL",
     # Lo que quedo en $ 0 tambien va al Excel, marcado: no entra a la app ni a
     # los resumenes (el R lo excluye), pero el detalle queda completo.
     "EN_CERO", "MOTIVO_CERO",
+    # Como se liquida el predio: el metodo dice si lleva terreno.
+    "METODO_LIQUIDACION",
     "ZHF", "TIPOLOGIA_ZHF",
     # ZHF_ANTERIOR va tambien al Excel, no solo al parquet: sin el codigo
     # completo no se puede verificar de donde salio TIPOLOGIA_ZHF_ANTERIOR.
-    "ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA",
-    "ESPECIAL", "PREDIO_ESPECIAL",
+    "ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA_ZHF",
+    # Marcas (las mismas de los filtros de la app de revision).
+    "ESPECIAL", "PREDIO_ESPECIAL", "INTEGRAL_ESPECIAL", "INFORMALIDAD",
+    "CAMBIO_FISICO", "CAMBIO_RECONOCIMIENTO", "AFECTADOS_LIQ_2023",
     "USO_ZHF", "CLASIFICACION_SUELO", "AREA_MANEJO", "CLAVE",
     "PUNTCONS", "ANOCONST", "EDAD_2023", "EDAD", "ACONCONS", "AREA_CONST",
-    "VTER_CAT_BASE", "VTER_CAT_PROYECTADO", "VTER_COM_BASE", "VTER_COM_PROYECTADO",
+    "VTER_CAT_BASE", "VTER_CAT_LIQ", "VTER_COM_BASE", "VTER_COM_LIQ",
     "ORIGEN_TERRENO_LIQ", "INCREMENTO_TERRENO_PCT",
+    # Suelo: ZHG 2027 y las de las actualizaciones anteriores, y la proteccion.
+    "ZHG_2027", "VM2_SUELO_2027", "VM2_SUELO_2025", "VM2_SUELO_2024",
+    "ZHF_2024", "ZHF_2025", "ZHF_2026", "PROTEGIDO_2024", "PROTEGIDO_2025", "PROTEGIDO_2026",
     "VANEXO",
     "VALORCONS_CAT_VIGENCIA", "VALORCONS_CAT_LIQ",
     "DIF_VALORCONS_CAT", "VARIACION_VALORCONS_CAT_PCT",
@@ -1646,7 +1677,7 @@ COLUMNAS_EXCEL_DETALLE = [
     "DIF_VALORCONS_COM", "VARIACION_VALORCONS_COM_PCT",
     "VM2_CAT_VIGENCIA", "VM2_CAT_LIQ", "DIF_CAT_ABS", "VARIACION_CAT_PCT",
     "RANGO_VM2", "RANGO_ANEXO", "RANGO_CONS_TOTAL", "RANGO_TERR", "RANGO_AVALUO",
-    "VM2_COM_VIGENCIA", "AFECTADOS_2023", "VM2_COM_LIQ", "DIF_COM_ABS", "VARIACION_COM_PCT",
+    "VM2_COM_VIGENCIA", "VM2_COM_LIQ", "DIF_COM_ABS", "VARIACION_COM_PCT",
     "AVALUO_CAT_VIGENCIA", "AVALUO_CAT_LIQ",
     "DIF_AVALUO_CAT", "VARIACION_AVALUO_CAT_PCT",
     "AVALUO_COM_VIGENCIA", "AVALUO_COM_LIQ",
@@ -1695,7 +1726,8 @@ def exportar_detalle_excel(det: pd.DataFrame, ruta: str,
     import xlsxwriter                                     # solo para el libro
 
     libro = xlsxwriter.Workbook(ruta, {"constant_memory": True,
-                                       "nan_inf_to_errors": True})
+                                       "nan_inf_to_errors": True,
+                                       "use_zip64": True})  # el detalle pasa de 4 GB sin comprimir
     try:
         f_head = libro.add_format({"bold": True, "bg_color": "#1F4E78",
                                    "font_color": "white", "border": 1,
@@ -2029,9 +2061,9 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
          f"factor de la comuna" if comercial
          else "VTER_CAT_BASE + VALORCONS + VANEXO"),
         (f"{av_liq} (liquidacion)",
-         f"VTER_COM_PROYECTADO + (AREA_CONST x VM2) + "
+         f"VTER_COM_LIQ + (AREA_CONST x VM2) + "
          f"VANEXO / factor de la comuna" if comercial
-         else f"VTER_CAT_PROYECTADO + (AREA_CONST x VM2 x {CONFIG['factor_catastral']}) + VANEXO"),
+         else f"VTER_CAT_LIQ + (AREA_CONST x VM2 x {CONFIG['factor_catastral']}) + VANEXO"),
         ("Factor catastral -> comercial de la vigencia",
          f"{f_act} en las comunas actualizadas 2024-2025 "
          f"({', '.join(f'{c:02d}' for c in CONFIG['comunas_act_2024_2025'])}) y "
@@ -2128,8 +2160,8 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
     # --- Detalle fila a fila: a parquet, no a Excel -------------------------
     if CONFIG["guardar_detalle"]:
         # El avaluo va por PREDIO: se cruza por ID_PREDIO, NUNCA por indice.
-        cols_aval = [c for c in ("VTER_CAT_BASE", "VTER_CAT_PROYECTADO",
-                                 "VTER_COM_BASE", "VTER_COM_PROYECTADO",
+        cols_aval = [c for c in ("VTER_CAT_BASE", "VTER_CAT_LIQ",
+                                 "VTER_COM_BASE", "VTER_COM_LIQ",
                                  "ORIGEN_TERRENO_LIQ", "INCREMENTO_TERRENO_PCT",
                                  "AVALUO_CAT_VIGENCIA", "AVALUO_CAT_LIQ",
                                  "DIF_AVALUO_CAT", "VARIACION_AVALUO_CAT_PCT",
@@ -2164,8 +2196,8 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
                 "ESPECIAL", "PREDIO_ESPECIAL",
                 "ACTIVIDAD_ECONOMICA", "CLASIFICACION_SUELO", "AREA_MANEJO", "CLAVE",
                 "PUNTCONS", "ANOCONST", "ACONCONS", "AREA_CONST",
-                "VTER_CAT_BASE", "VTER_CAT_PROYECTADO",
-                "VTER_COM_BASE", "VTER_COM_PROYECTADO",
+                "VTER_CAT_BASE", "VTER_CAT_LIQ",
+                "VTER_COM_BASE", "VTER_COM_LIQ",
                 "ORIGEN_TERRENO_LIQ", "INCREMENTO_TERRENO_PCT", "VANEXO",
                 "VALORCONS",
                 "VALORCONS_CAT_VIGENCIA", "VALORCONS_CAT_LIQ",
@@ -2200,9 +2232,9 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
             lambda v: crear_rango_variacion(v, CONFIG["vigencia_base"]))
         det["RANGO_AVALUO"] = det["VARIACION_AVALUO_CAT_PCT"].apply(
             lambda v: crear_rango_variacion(v, CONFIG["vigencia_base"]))
-        if {"VTER_CAT_BASE", "VTER_CAT_PROYECTADO"} <= set(det.columns):
+        if {"VTER_CAT_BASE", "VTER_CAT_LIQ"} <= set(det.columns):
             ter_base = pd.to_numeric(det["VTER_CAT_BASE"], errors="coerce")
-            ter_liq = pd.to_numeric(det["VTER_CAT_PROYECTADO"], errors="coerce")
+            ter_liq = pd.to_numeric(det["VTER_CAT_LIQ"], errors="coerce")
             ter_var = ((ter_liq / ter_base.where(ter_base > 0) - 1) * 100
                        ).round(6)
             det["RANGO_TERR"] = ter_var.apply(

@@ -102,7 +102,8 @@ def _detalle(sello: str) -> pd.DataFrame:
     fis, rec = _ids("CAMBIO_FISICO"), _ids("CAMBIO_RECONOCIMIENTO")
     en_cero = pd.to_numeric(d["EN_CERO"], errors="coerce").eq(1)
     d["F_ESPECIAL"] = pd.to_numeric(d["PREDIO_ESPECIAL"], errors="coerce").eq(1)
-    d["F_CAMBIO_ZHF"] = d["CAMBIO_TIPOLOGIA"].astype(str).eq("1")
+    tip = d["CAMBIO_TIPOLOGIA_ZHF"] if "CAMBIO_TIPOLOGIA_ZHF" in d.columns else d["CAMBIO_TIPOLOGIA"]
+    d["F_CAMBIO_ZHF"] = tip.astype(str).eq("1")
     d["F_CAMBIO_FISICO"] = d["CONSTRUCCION_ID"].isin(fis)
     d["F_CAMBIO_RECONOCIMIENTO"] = d["CONSTRUCCION_ID"].isin(rec)
     d["F_PENDIENTE_MODELO"] = en_cero & d["TABLA_ORIGEN"].astype(str).eq("MODELO")
@@ -245,7 +246,7 @@ def por_predio(d: pd.DataFrame, b: str) -> pd.DataFrame:
     vl = pd.to_numeric(d[f"VALORCONS_{b}_LIQ"], errors="coerce").fillna(0).to_numpy()
     x = pd.DataFrame({"ID_PREDIO": d["ID_PREDIO"].to_numpy(), "COMUNA": d["COMUNA"].to_numpy(),
                       "TERR_B": pd.to_numeric(d[f"VTER_{b}_BASE"], errors="coerce").fillna(0).to_numpy(),
-                      "TERR_L": pd.to_numeric(d[f"VTER_{b}_PROYECTADO"], errors="coerce").fillna(0).to_numpy(),
+                      "TERR_L": pd.to_numeric(d[f"VTER_{b}_LIQ"], errors="coerce").fillna(0).to_numpy(),
                       "CONS_B": np.where(an, 0, vb), "CONS_L": np.where(an, 0, vl),
                       "ANEX_B": np.where(an, vb, 0), "ANEX_L": np.where(an, vl, 0),
                       "CERO": d["F_EN_CERO"].to_numpy()})
@@ -496,18 +497,19 @@ def vista_detalle(base_zona: pd.DataFrame, d: pd.DataFrame, zona: str, b: str) -
     orden = pd.to_numeric(d[var_col], errors="coerce").abs().fillna(-1)
     vista = (d.assign(_o=orden).sort_values("_o", ascending=False).drop(columns="_o")
              .head(int(n_max)).reset_index(drop=True))
-    marcas_f = ["F_ESPECIAL", "F_CAMBIO_ZHF", "F_CAMBIO_FISICO", "F_CAMBIO_RECONOCIMIENTO",
-                "F_PENDIENTE_MODELO"]
-    vista = vista.rename(columns={"F_ESPECIAL": "ESPECIAL_PREDIO", "F_CAMBIO_ZHF": "CAMBIO_ZHF",
+    # Las marcas del detalle (CAMBIO_TIPOLOGIA_ZHF, CAMBIO_FISICO...) ya vienen
+    # como columnas; de las F_ solo se muestran las que no estan en el detalle.
+    vista = vista.drop(columns=[c for c in ("CAMBIO_FISICO", "CAMBIO_RECONOCIMIENTO")
+                                if c in vista.columns])
+    vista = vista.rename(columns={"F_ESPECIAL": "ESPECIAL_PREDIO",
                                   "F_CAMBIO_FISICO": "CAMBIO_FISICO",
                                   "F_CAMBIO_RECONOCIMIENTO": "CAMBIO_RECONOCIMIENTO",
                                   "F_PENDIENTE_MODELO": "PENDIENTE_MODELO"})
+    fijas = ["PENDIENTE_MODELO", "ESPECIAL_PREDIO", "CAMBIO_FISICO", "CAMBIO_RECONOCIMIENTO"]
     detalle_cols = [c for c in base_zona.columns
-                    if c in vista.columns and c not in marcas_f + ["F_EN_CERO"]]
+                    if c in vista.columns and not c.startswith("F_") and c not in fijas]
     columnas = (EDITABLES + ["FECHA_REVISION", "REVISADO_POR"] + detalle_cols[:4]
-                + ["PENDIENTE_MODELO", "ESPECIAL_PREDIO", "CAMBIO_ZHF", "CAMBIO_FISICO",
-                   "CAMBIO_RECONOCIMIENTO"]
-                + detalle_cols[4:])
+                + fijas + detalle_cols[4:])
     vista = vista[columnas]
     st.caption(f"Se muestran {_n(len(vista))} de {_n(len(d))}, ordenadas por la variación más "
                "grande. Marque, escriba y oprima **Guardar**.")
@@ -591,7 +593,7 @@ with st.sidebar:
     st.caption("Filtros especiales")
     opciones = ["Todos", "Solo con", "Sin"]
     f_esp = st.radio("Predios especiales", opciones, horizontal=True, key="f_esp")
-    f_zhf = st.radio("Cambio de ZHF", opciones, horizontal=True, key="f_zhf",
+    f_zhf = st.radio("Cambio tipología ZHF", opciones, horizontal=True, key="f_zhf",
                      help="La tipología de la ZHF cambió frente a la anterior.")
     f_fis = st.radio("Cambio físico (Cartografía)", opciones, horizontal=True, key="f_fis",
                      help="Predios que Cartografía mandó completos (caracteristicas_unidad): "
