@@ -502,13 +502,16 @@ COLUMNAS_PREDIO = COMUNES + [
     "AVALUO_COM_VIGENCIA", "AVALUO_COM_LIQ", "VARIACION_AVALUO_COM_PCT"]
 
 
-st.set_page_config(page_title=f"Comparación de vigencias {V_BASE} → {V_LIQ}",
+# La app es la puerta de la liquidacion (comparacion y sensibilidad): el login
+# y la pestana dicen "Liquidacion catastral"; la comparacion pone su titulo
+# al entrar a ella (mas abajo, despues de la ventana inicial).
+st.set_page_config(page_title=f"Liquidación catastral {V_LIQ}",
                    page_icon="🏙️", layout="wide")
 
 # Solo entra la lista de correos de los secretos (src/acceso.py). Va antes de
 # leer o mostrar cualquier dato.
 from acceso import exigir_acceso  # noqa: E402
-exigir_acceso(f"Comparación de vigencias {V_BASE} → {V_LIQ}")
+exigir_acceso(f"Liquidación catastral {V_LIQ}")
 
 st.markdown(
     """
@@ -556,6 +559,8 @@ if VISTA == inicio.SENSIBILIDAD:
     import vista_sensibilidad  # noqa: E402
     vista_sensibilidad.mostrar(VERSIONES, ruta_version, NOMBRE_PREDIO, V_BASE, V_LIQ)
     st.stop()
+st.set_page_config(page_title=f"Comparación de vigencias {V_BASE} → {V_LIQ}",
+                   page_icon="🏙️", layout="wide")
 
 
 # =====================================================================
