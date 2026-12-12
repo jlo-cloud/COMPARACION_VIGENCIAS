@@ -1543,9 +1543,10 @@ DICCIONARIO_DETALLE = [
     ("ANOCONST", "Año de construcción", "de la base de construcciones, tal como llega"),
     ("EDAD_2023", "Solo rural: edad de la construcción a 2023 (2023 - ANOCONST), la de la liquidación de la actualización rural 2023", ""),
     ("EDAD", "Edad de la construcción en años, a 2027 (2027 - ANOCONST); vacía si no hay año válido", ""),
-    ("AFECTADOS_LIQ_2023", "Solo rural: 1 si la construcción quedó afectada por la inversión de la tabla 2023",
-     "Se ordena lo rural por CODIGO_ANTERIOR, EDAD_2023 y PUNTCONS y cada fila se compara con la anterior: "
-     "mismo código, edad igual o mayor, puntaje mayor y VM2_COM_VIGENCIA menor. Vacía en lo urbano"),
+    ("INCONSISTENCIA_2023", "Solo rural: 1 si la construcción vale menos por m² que las de puntaje más bajo",
+     "Es BAJA_A_MAYOR_PUNTAJE = SI del Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL: valor m² vigente 2026 "
+     "menor que la mediana del mismo uso 2023 y año de construcción con el puntaje inmediatamente inferior. "
+     "Se cruza por ID_PREDIO, puntaje, año y área. Vacía en lo urbano"),
     ("ACONCONS", "Area construida segun la base",
      "0 en anexos y parqueaderos: su area va en AREA_CONST"),
     ("AREA_CONST", "Area construida con que liquida 2026",
@@ -1662,7 +1663,7 @@ COLUMNAS_EXCEL_DETALLE = [
     "ZHF_ANTERIOR", "TIPOLOGIA_ZHF_ANTERIOR", "CAMBIO_TIPOLOGIA_ZHF",
     # Marcas (las mismas de los filtros de la app de revision).
     "ESPECIAL", "PREDIO_ESPECIAL", "INTEGRAL_ESPECIAL", "INFORMALIDAD",
-    "CAMBIO_FISICO", "CAMBIO_RECONOCIMIENTO", "AFECTADOS_LIQ_2023",
+    "CAMBIO_FISICO", "CAMBIO_RECONOCIMIENTO", "INCONSISTENCIA_2023",
     "USO_ZHF", "CLASIFICACION_SUELO", "AREA_MANEJO", "CLAVE",
     "PUNTCONS", "ANOCONST", "EDAD_2023", "EDAD", "ACONCONS", "AREA_CONST",
     "VTER_CAT_BASE", "VTER_CAT_LIQ", "VTER_COM_BASE", "VTER_COM_LIQ",
@@ -2250,32 +2251,24 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
         print(f"\n   Detalle fila a fila: {CONFIG['parquet_detalle']} "
               f"({len(det):,} construcciones)")
 
-        # Marca rural de la inversion de la tabla 2023 (AFECTADOS_2023). Es la
-        # de exportar_detalle.marcar_afectados_2023 y se calcula sobre el mismo
-        # universo del Excel del detalle (construcciones, anexos, parqueaderos y
-        # filas en $ 0), porque compara cada fila con la anterior y con menos
-        # filas daria otra cosa. Va al detalle y a los recortes de la app: por
-        # construccion, y por predio con 1 si alguna de sus construcciones lo
-        # esta. En lo urbano queda vacia.
+        # Inconsistencia 2023 (solo rural): la marca BAJA_A_MAYOR_PUNTAJE del
+        # Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL (input/otros), cruzada en
+        # inconsistencia_2023.py. Reemplaza a AFECTADOS_2023. Va al detalle y a
+        # los recortes de la app: por construccion, y por predio con 1 si alguna
+        # de sus construcciones la tiene. En lo urbano queda vacia.
         try:
-            from exportar_detalle import armar_detalle
-            completo = armar_detalle()
-            marca = (completo.dropna(subset=["AFECTADOS_2023"])
-                     .assign(CONSTRUCCION_ID=lambda x: x["CONSTRUCCION_ID"].astype(str))
-                     .drop_duplicates("CONSTRUCCION_ID")
-                     .set_index("CONSTRUCCION_ID")["AFECTADOS_2023"])
-            det["AFECTADOS_2023"] = det["CONSTRUCCION_ID"].astype(str).map(marca)
+            import inconsistencia_2023 as inc
+            det[inc.COLUMNA] = inc.marcar(det)
             det.to_parquet(CONFIG["parquet_detalle"], index=False)
             if aval is not None and not aval.empty:
-                predios_af = set(det.loc[det["AFECTADOS_2023"] == 1, "ID_PREDIO"].astype(str))
-                aval["AFECTADOS_2023"] = (aval["ID_PREDIO"].astype(str).isin(predios_af)
-                                          .astype(int)
-                                          .where(aval["ZONA"].astype(str) == "RURAL"))
-            print(f"   Afectados por la inversion 2023 (rural): "
-                  f"{int((det['AFECTADOS_2023'] == 1).sum()):,} construcciones comparables "
-                  f"({int((completo['AFECTADOS_2023'] == 1).sum()):,} en todo el detalle)")
+                predios_inc = set(det.loc[det[inc.COLUMNA] == 1, "ID_PREDIO"].astype(str))
+                aval[inc.COLUMNA] = (aval["ID_PREDIO"].astype(str).isin(predios_inc)
+                                     .astype(int)
+                                     .where(aval["ZONA"].astype(str) == "RURAL"))
+            print(f"   Inconsistencia 2023 (rural): "
+                  f"{int((det[inc.COLUMNA] == 1).sum()):,} construcciones comparables")
         except Exception as e:                           # pragma: no cover
-            print(f"   (no se pudo calcular AFECTADOS_2023: {e})")
+            print(f"   (no se pudo marcar INCONSISTENCIA_2023: {e})")
 
         if CONFIG["excel_detalle"]:
             ruta_det = os.path.join(
@@ -2311,9 +2304,9 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
                     # filtra por ella: una que cambio de tipologia no compara lo
                     # mismo en las dos vigencias.
                     "CAMBIO_TIPOLOGIA",
-                    # Solo rural: afectada por la inversion de la tabla 2023.
+                    # Solo rural: inconsistencia 2023 (inconsistencia_2023.py).
                     # Es una marca 0/1; la app filtra por ella.
-                    "AFECTADOS_2023",
+                    "INCONSISTENCIA_2023",
                     "PUNTCONS",
                     "VALORCONS_CAT_VIGENCIA", "VALORCONS_CAT_LIQ",
                     "VARIACION_VALORCONS_CAT_PCT",
@@ -2335,9 +2328,9 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
                            # Esta NO es la de la construccion dominante: marca 1
                            # si CUALQUIERA de las del predio cambio de zona.
                            "CAMBIO_TIPOLOGIA",
-                           # 1 si CUALQUIERA de las del predio esta afectada
-                           # por la inversion de la tabla 2023 (solo rural).
-                           "AFECTADOS_2023",
+                           # 1 si CUALQUIERA de las del predio tiene la
+                           # inconsistencia 2023 (solo rural).
+                           "INCONSISTENCIA_2023",
                            "VALORCONS_CAT_VIGENCIA", "VALORCONS_CAT_LIQ",
                            "VARIACION_VALORCONS_CAT_PCT",
                            "VALORCONS_COM_VIGENCIA", "VALORCONS_COM_LIQ",

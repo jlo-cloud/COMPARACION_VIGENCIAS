@@ -130,9 +130,18 @@ def _etiqueta(cod: str, zona: str) -> str:
 
 
 # ---------------------------------------------------------------- datos
+# Inconsistencia 2023 (solo rural): la escribe comparacion_vigencia.py desde el
+# Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL (inconsistencia_2023.py).
+INCONSISTENCIA = "INCONSISTENCIA_2023"
+EXCEL_INCONSISTENCIA = "MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL"
 COLUMNAS = ["COMUNA", "ZONA", "CON_ANEXO", "PREDIO_ESPECIAL", "CAMBIO_TIPOLOGIA",
-            "AFECTADOS_2023"] + [f"{k}_{b}_{s}" for k in ("AVALUO", "VALORCONS")
-                                 for b in ("CAT", "COM") for s in ("VIGENCIA", "LIQ")]
+            INCONSISTENCIA] + [f"{k}_{b}_{s}" for k in ("AVALUO", "VALORCONS")
+                               for b in ("CAT", "COM") for s in ("VIGENCIA", "LIQ")]
+
+
+def tiene_columna(ruta: str, columna: str) -> bool:
+    import pyarrow.parquet as pq
+    return columna in pq.read_schema(ruta).names
 
 
 @st.cache_data(show_spinner="Leyendo el recorte público por predio…", max_entries=2)
@@ -141,9 +150,13 @@ def leer_predios(ruta: str, marca: float) -> pd.DataFrame:
     hay = set(pq.read_schema(ruta).names)
     d = pd.read_parquet(ruta, columns=[c for c in COLUMNAS if c in hay])
     d["COMUNA"] = d["COMUNA"].astype(str).str.zfill(2)
-    for c in ("CON_ANEXO", "PREDIO_ESPECIAL", "CAMBIO_TIPOLOGIA", "AFECTADOS_2023"):
-        d[c] = (pd.to_numeric(d[c], errors="coerce").fillna(0).eq(1)
-                if c in d.columns else False)
+    if "ZONA" not in d.columns:          # versiones viejas: como solo_zona de app_vigencias
+        d["ZONA"] = np.where(pd.to_numeric(d["COMUNA"], errors="coerce") > 22, "RURAL", "URBANO")
+    for c in ("CON_ANEXO", "PREDIO_ESPECIAL", "CAMBIO_TIPOLOGIA", INCONSISTENCIA):
+        if c in d.columns:
+            d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0).eq(1)
+        elif c != INCONSISTENCIA:        # si los datos no la traen, no se inventa
+            d[c] = False
     return d
 
 
@@ -156,6 +169,8 @@ def por_predio(d: pd.DataFrame, b: str) -> pd.DataFrame:
                       "AVAL_B": num(f"AVALUO_{b}_VIGENCIA"), "AVAL_L": num(f"AVALUO_{b}_LIQ"),
                       "CONS_B": num(f"VALORCONS_{b}_VIGENCIA"),
                       "CONS_L": num(f"VALORCONS_{b}_LIQ")})
+    if INCONSISTENCIA in d.columns:
+        p["INCONS"] = d[INCONSISTENCIA]
     p["TERR_B"] = p["AVAL_B"] - p["CONS_B"]
     p["TERR_L"] = p["AVAL_L"] - p["CONS_L"]
     return p[p["AVAL_B"] > 0]
@@ -169,9 +184,10 @@ def rango(b: pd.Series, l: pd.Series, v_base) -> pd.Series:
 
 
 def resumen_por_comuna(p: pd.DataFrame) -> pd.DataFrame:
+    extra = {"INCONS": ("INCONS", "sum")} if "INCONS" in p.columns else {}
     t = p.groupby("COMUNA").agg(PREDIOS=("AVAL_B", "size"),
                                 **{f"{k}_{s}": (f"{k}_{s}", "sum")
-                                   for k, _ in COMPONENTES for s in "BL"})
+                                   for k, _ in COMPONENTES for s in "BL"}, **extra)
     t.loc["TOTAL"] = t.sum(numeric_only=True)
     for k, _ in COMPONENTES:
         t[f"{k}_VAR"] = _var(t[f"{k}_L"], t[f"{k}_B"])
@@ -191,24 +207,32 @@ def mostrar_publica(versiones: list, ruta_version, nombre_predio: str, v_base, v
         b = {"Catastral": "CAT", "Comercial": "COM"}[
             st.segmented_control("Base de valor", ["Catastral", "Comercial"],
                                  default="Catastral", key="sen_base") or "Catastral"]
+        ruta = ruta_version(version, nombre_predio)
+        hay_inc = tiene_columna(str(ruta), INCONSISTENCIA)
         st.divider()
         st.caption("Filtros especiales")
         f_esp = st.radio("Predios especiales", OPCIONES, horizontal=True, key="sen_f_esp")
         f_zhf = st.radio("Cambio tipología ZHF", OPCIONES, horizontal=True, key="sen_f_zhf",
                          help="Alguna construcción del predio cambió de tipología de ZHF.")
-        f_afe = st.radio("Afectados liquidación 2023", OPCIONES, horizontal=True,
-                         key="sen_f_afe", disabled=zona != "RURAL",
-                         help="Alguna construcción del predio quedó en 2023 con un valor "
-                              "por m² menor que otra del mismo uso con menor puntaje. "
-                              "Solo hay en lo rural.")
-        if zona != "RURAL":
-            f_afe = "Todos"
+        f_inc = st.radio("Inconsistencia 2023", OPCIONES, horizontal=True,
+                         key="sen_f_inc", disabled=zona != "RURAL" or not hay_inc,
+                         help="Alguna construcción del predio vale menos por m² (vigente "
+                              "2026) que la mediana de las del mismo uso 2023 y año con el "
+                              "puntaje inmediatamente inferior: sube el puntaje y baja el "
+                              f"valor. Solo hay en lo rural. Cuáles son: en el Excel "
+                              f"{EXCEL_INCONSISTENCIA}.")
+        if zona == "RURAL" and not hay_inc:
+            st.caption("Inconsistencia 2023: los datos de esta versión todavía no traen "
+                       "la marca. Sale cuando se vuelva a correr comparacion_vigencia.py.")
+        if zona != "RURAL" or not hay_inc:
+            f_inc = "Todos"
 
-    ruta = ruta_version(version, nombre_predio)
     d = leer_predios(str(ruta), ruta.stat().st_mtime)
     d = d[d["ZONA"].astype(str) == zona]
     for col, op in (("PREDIO_ESPECIAL", f_esp), ("CAMBIO_TIPOLOGIA", f_zhf),
-                    ("AFECTADOS_2023", f_afe)):
+                    (INCONSISTENCIA, f_inc)):
+        if op == "Todos" or col not in d.columns:
+            continue
         if op == "Solo con":
             d = d[d[col]]
         elif op == "Sin":
@@ -321,6 +345,8 @@ def resumen(p: pd.DataFrame, zona: str, b: str, v_base, v_liq) -> None:
     vista = pd.DataFrame({
         nombre.capitalize(): [i if i == "TOTAL" else _etiqueta(i, zona) for i in t.index],
         "Predios": t["PREDIOS"].to_numpy(),
+        **({"Inconsistencia 2023": t["INCONS"].to_numpy()}
+           if zona == "RURAL" and "INCONS" in t.columns else {}),
         f"Avalúo {v_base}": t["AVAL_B"].to_numpy(),
         f"Avalúo {v_liq}": t["AVAL_L"].to_numpy(),
         "Diferencia": (t["AVAL_L"] - t["AVAL_B"]).to_numpy(),
@@ -332,8 +358,14 @@ def resumen(p: pd.DataFrame, zona: str, b: str, v_base, v_liq) -> None:
     st.dataframe(
         vista.style
         .format({f"Avalúo {v_base}": _pesos, f"Avalúo {v_liq}": _pesos,
-                 "Diferencia": _pesos_dif, "Predios": _n, **{c: _pct for c in vars_}})
+                 "Diferencia": _pesos_dif, "Predios": _n, "Inconsistencia 2023": _n,
+                 **{c: _pct for c in vars_}})
         .map(_estilo_var, subset=vars_)
         .map(lambda v: f"color:{_color(v)}" if pd.notna(v) else "", subset=["Diferencia"])
         .apply(lambda f: ["font-weight:700" if f.iloc[0] == "TOTAL" else ""] * len(f), axis=1),
         hide_index=True, width="stretch", height=(len(vista) + 1) * 35 + 3)
+    if "Inconsistencia 2023" in vista.columns:
+        st.caption("Inconsistencia 2023: predios con alguna construcción que vale menos por m² "
+                   "que las del mismo uso 2023 y año con el puntaje inmediatamente inferior "
+                   f"(BAJA_A_MAYOR_PUNTAJE = SI). Cuáles son: en el Excel {EXCEL_INCONSISTENCIA}, "
+                   "hoja MARCADO, y en la columna INCONSISTENCIA_2023 del Excel de detalle.")

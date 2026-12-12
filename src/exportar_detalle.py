@@ -170,29 +170,21 @@ def completar_predio(det: pd.DataFrame) -> pd.DataFrame:
     return det
 
 
-def marcar_afectados_2023(det: pd.DataFrame) -> pd.DataFrame:
-    """Solo rural: EDAD_2023 y AFECTADOS_2023, la marca de las construcciones
-    afectadas por la inversion de la tabla de la actualizacion rural 2023 (un
-    puntaje mas alto que vale menos). Es la misma revision que se hizo a mano en
-    Excel sobre el detalle rural: se ordena por CODIGO_ANTERIOR, EDAD_2023 y
-    PUNTCONS (ascendente, orden estable) y cada fila se compara con la de
-    arriba; queda marcada si es el mismo codigo, la edad no es menor, el puntaje
-    es mayor y el VM2 comercial vigente es menor. En lo urbano quedan vacias."""
+def marcar_inconsistencia_2023(det: pd.DataFrame) -> pd.DataFrame:
+    """Solo rural: EDAD_2023 (la edad de la liquidacion rural 2023) e
+    INCONSISTENCIA_2023, la marca del Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL
+    (ver inconsistencia_2023.py). Se marca sobre todas las filas de la hoja,
+    tambien las que quedaron en $ 0. En lo urbano quedan vacias."""
+    import inconsistencia_2023 as inc
     rural = det["ZONA"].astype(str).eq("RURAL")
     anio = pd.to_numeric(det["ANOCONST"], errors="coerce")
     det["EDAD_2023"] = (2023 - anio).where(rural)
-    r = pd.DataFrame({
-        "COD": pd.to_numeric(det.loc[rural, "CODIGO_ANTERIOR"], errors="coerce"),
-        "EDAD": det.loc[rural, "EDAD_2023"],
-        "PUNT": pd.to_numeric(det.loc[rural, "PUNTCONS"], errors="coerce"),
-        "VM2": pd.to_numeric(det.loc[rural, "VM2_COM_VIGENCIA"], errors="coerce"),
-    }).sort_values(["COD", "EDAD", "PUNT"], kind="stable")
-    ant = r.shift()
-    marca = ((r["COD"] == ant["COD"]) & ~(r["EDAD"] < ant["EDAD"])
-             & (r["PUNT"] > ant["PUNT"]) & (r["VM2"] < ant["VM2"])).astype(int)
-    det["AFECTADOS_2023"] = marca.reindex(det.index)
-    # En el Excel se llama AFECTADOS_LIQ_2023 (afectados de la liquidacion 2023).
-    det["AFECTADOS_LIQ_2023"] = det["AFECTADOS_2023"]
+    try:
+        det[inc.COLUMNA] = inc.marcar(det)
+        print(f"   Inconsistencia 2023 (rural): {int((det[inc.COLUMNA] == 1).sum()):,} filas")
+    except FileNotFoundError as e:
+        det[inc.COLUMNA] = np.nan
+        print(f"   (sin INCONSISTENCIA_2023: {e})")
     return det
 
 
@@ -271,7 +263,7 @@ def armar_detalle() -> pd.DataFrame:
     # Edad de la construccion en 2027 (anio de construccion valido: 1800 a 2027)
     anio = pd.to_numeric(det.get("ANOCONST"), errors="coerce")
     det["EDAD"] = (2027 - anio).where(anio.between(1800, 2027))
-    det = marcar_afectados_2023(det)
+    det = marcar_inconsistencia_2023(det)
 
     # Lo rural con su ZHF en TODAS las filas: los anexos y parqueaderos llegan
     # sin ZHF (se arman desde su propia comparacion) y las filas en $ 0 sin
