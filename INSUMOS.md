@@ -34,6 +34,7 @@ reconoce cada archivo por su nombre.
 |---|---|---|
 | `ZHG_2024_2025.parquet` | 2,8 MB | Valor del suelo de los modelos (vigencias 2025 y 2026) |
 | `modelo_uso28.txt` | 0,1 MB | Apoyo del modelo de uso 028 |
+| `MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL.xlsx` | 6,7 MB | La marca INCONSISTENCIA_2023 (rural), hoja MARCADO; la lee `src/inconsistencia_2023.py`. Sin él la marca sale vacía y la app la muestra deshabilitada |
 
 ### `input/tablas_de valor/`
 

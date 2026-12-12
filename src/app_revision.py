@@ -11,8 +11,8 @@ Dos vistas:
      resumen se abre aqui, filtrada.
 
 Los filtros de la barra lateral (zona, base, especiales, cambio de ZHF, cambio
-fisico, cambio de reconocimiento y, en lo rural, afectados por la inversion de
-la tabla 2023) valen para las dos vistas.
+fisico, cambio de reconocimiento y, en lo rural, inconsistencia 2023) valen
+para las dos vistas.
 
 Aqui van los resultados de las tablas Y de los modelos, aunque el predio no
 tenga con que compararse en 2026. Mientras el modelo de PH integral no llene su
@@ -108,10 +108,11 @@ def _detalle(sello: str) -> pd.DataFrame:
     d["F_CAMBIO_RECONOCIMIENTO"] = d["CONSTRUCCION_ID"].isin(rec)
     d["F_PENDIENTE_MODELO"] = en_cero & d["TABLA_ORIGEN"].astype(str).eq("MODELO")
     d["F_EN_CERO"] = en_cero
-    # Solo rural: afectada por la inversion de la tabla 2023 (la marca la arma
-    # exportar_detalle.marcar_afectados_2023). Un cache viejo no la trae.
-    d["F_AFECTADOS_2023"] = (pd.to_numeric(d["AFECTADOS_2023"], errors="coerce").eq(1)
-                             if "AFECTADOS_2023" in d.columns else False)
+    # Solo rural: inconsistencia 2023 (la marca la pone
+    # exportar_detalle.marcar_inconsistencia_2023). Un cache viejo no la trae.
+    d["F_INCONSISTENCIA_2023"] = (
+        pd.to_numeric(d["INCONSISTENCIA_2023"], errors="coerce").eq(1)
+        if "INCONSISTENCIA_2023" in d.columns else False)
     return d
 
 
@@ -249,10 +250,13 @@ def por_predio(d: pd.DataFrame, b: str) -> pd.DataFrame:
                       "TERR_L": pd.to_numeric(d[f"VTER_{b}_LIQ"], errors="coerce").fillna(0).to_numpy(),
                       "CONS_B": np.where(an, 0, vb), "CONS_L": np.where(an, 0, vl),
                       "ANEX_B": np.where(an, vb, 0), "ANEX_L": np.where(an, vl, 0),
-                      "CERO": d["F_EN_CERO"].to_numpy()})
+                      "CERO": d["F_EN_CERO"].to_numpy(),
+                      # Inconsistencia 2023: alguna construccion del predio la tiene
+                      "INCONS": d["F_INCONSISTENCIA_2023"].to_numpy()})
     g = x.groupby("ID_PREDIO", sort=False)
     p = pd.concat([g[["COMUNA", "TERR_B", "TERR_L"]].first(),
-                   g[["CONS_B", "CONS_L", "ANEX_B", "ANEX_L"]].sum(), g["CERO"].any()], axis=1)
+                   g[["CONS_B", "CONS_L", "ANEX_B", "ANEX_L"]].sum(), g["CERO"].any(),
+                   g["INCONS"].any()], axis=1)
     p["AVAL_B"] = p["TERR_B"] + p["CONS_B"] + p["ANEX_B"]
     p["AVAL_L"] = p["TERR_L"] + p["CONS_L"] + p["ANEX_L"]
     return p
@@ -271,9 +275,10 @@ def _estilo_var(v):
 
 
 def resumen_por_comuna(p: pd.DataFrame) -> pd.DataFrame:
+    extra = {"INCONS": ("INCONS", "sum")} if "INCONS" in p.columns else {}
     t = p.groupby("COMUNA").agg(PREDIOS=("AVAL_B", "size"),
                                 **{f"{k}_{s}": (f"{k}_{s}", "sum")
-                                   for k, _ in COMPONENTES for s in "BL"})
+                                   for k, _ in COMPONENTES for s in "BL"}, **extra)
     t.loc["TOTAL"] = t.sum(numeric_only=True)
     for k, _ in COMPONENTES:
         t[f"{k}_VAR"] = _var(t[f"{k}_L"].to_numpy(), t[f"{k}_B"].to_numpy())
@@ -380,6 +385,8 @@ def vista_resumen(d: pd.DataFrame, zona: str, b: str) -> None:
     vista = pd.DataFrame({
         nombre.capitalize(): [i if i == "TOTAL" else _etiqueta(i, zona) for i in t.index],
         "Predios": t["PREDIOS"].to_numpy(),
+        **({"Inconsistencia 2023": t["INCONS"].to_numpy()}
+           if zona == "RURAL" and "INCONSISTENCIA_2023" in d.columns else {}),
         f"Avalúo {V_BASE}": t["AVAL_B"].to_numpy(),
         f"Avalúo {V_LIQ}": t["AVAL_L"].to_numpy(),
         "Diferencia": (t["AVAL_L"] - t["AVAL_B"]).to_numpy(),
@@ -391,12 +398,17 @@ def vista_resumen(d: pd.DataFrame, zona: str, b: str) -> None:
     vars_ = [c for c in vista.columns if c.startswith("Var.")]
     estilo = (vista.style
               .format({f"Avalúo {V_BASE}": _pesos, f"Avalúo {V_LIQ}": _pesos,
-                       "Diferencia": _pesos_dif, "Predios": _n, **{c: _pct for c in vars_}})
+                       "Diferencia": _pesos_dif, "Predios": _n, "Inconsistencia 2023": _n,
+                       **{c: _pct for c in vars_}})
               .map(_estilo_var, subset=vars_)
               .map(lambda v: f"color:{_color(v)}" if pd.notna(v) else "", subset=["Diferencia"])
               .apply(lambda f: ["font-weight:700" if f.iloc[0] == "TOTAL" else ""] * len(f),
                      axis=1))
-    st.caption("Seleccione una fila para abrir su detalle.")
+    st.caption("Seleccione una fila para abrir su detalle."
+               + (" Inconsistencia 2023: predios con alguna construcción con "
+                  "INCONSISTENCIA_2023 = 1 (BAJA_A_MAYOR_PUNTAJE = SI del Excel "
+                  "MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL)."
+                  if "Inconsistencia 2023" in vista.columns else ""))
     sel = st.dataframe(estilo, hide_index=True, width="stretch", on_select="rerun",
                        selection_mode="single-row", key="tabla_resumen",
                        height=(len(vista) + 1) * 35 + 3)
@@ -603,15 +615,19 @@ with st.sidebar:
                      help="Construcciones a las que Reconocimiento les corrigió uso, puntaje, "
                           "área, pisos o año (cruce por ID_PREDIO + área).")
     # La marca solo existe en lo rural; en lo urbano el filtro se ve pero no aplica.
-    f_afe = st.radio("Afectados liquidación 2023", opciones, horizontal=True, key="f_afe",
-                     disabled=zona != "RURAL",
-                     help="AFECTADOS_2023 = 1: en la liquidación rural 2023 la "
-                          "construcción quedó con un valor por m² menor que el de "
-                          "otra del mismo uso con menor puntaje (la tabla baja al "
-                          "empezar cada tipología). Solo hay en lo rural.")
-    if zona != "RURAL":
-        f_afe = "Todos"
-        st.caption("Afectados 2023: solo aplica en la zona rural.")
+    hay_inc = "INCONSISTENCIA_2023" in base.columns
+    f_inc = st.radio("Inconsistencia 2023", opciones, horizontal=True, key="f_inc",
+                     disabled=zona != "RURAL" or not hay_inc,
+                     help="INCONSISTENCIA_2023 = 1: el valor por m² vigente 2026 de la "
+                          "construcción es menor que la mediana de las del mismo uso "
+                          "2023 y año con el puntaje inmediatamente inferior "
+                          "(BAJA_A_MAYOR_PUNTAJE = SI del Excel "
+                          "MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL). Solo hay en lo rural.")
+    if zona != "RURAL" or not hay_inc:
+        f_inc = "Todos"
+        st.caption("Inconsistencia 2023: solo aplica en la zona rural." if hay_inc else
+                   "Inconsistencia 2023: falta el Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL "
+                   "en input/otros o el detalle es de antes (ver INSUMOS.md).")
     sin = [n for n, c in (("físicos", "F_CAMBIO_FISICO"),
                           ("de reconocimiento", "F_CAMBIO_RECONOCIMIENTO"))
            if not base[c].any()]
@@ -621,7 +637,7 @@ with st.sidebar:
 base_zona = base[base["ZONA"].astype(str) == zona]
 d = base_zona
 for col, op in (("F_ESPECIAL", f_esp), ("F_CAMBIO_ZHF", f_zhf), ("F_CAMBIO_FISICO", f_fis),
-                ("F_CAMBIO_RECONOCIMIENTO", f_rec), ("F_AFECTADOS_2023", f_afe)):
+                ("F_CAMBIO_RECONOCIMIENTO", f_rec), ("F_INCONSISTENCIA_2023", f_inc)):
     if op == "Solo con":
         d = d[d[col]]
     elif op == "Sin":
