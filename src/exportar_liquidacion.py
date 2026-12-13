@@ -86,11 +86,22 @@ COLUMNAS = [
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "MOTIVO_POST", TXT, "Grupo del post: MODELO, ESPECIAL, SIN ZHF o SIN REGLA DE LIQUIDACIÓN"),
     ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "MOTIVO_CERO", TXT, "Por que quedo en $ 0"),
 
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "ZHG_2027", TXT, "ZHG nueva del predio (la de mayor porcentaje), export_predio_ZHG"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "VM2_SUELO_2027", MON, "Valor comercial del m2 de suelo 2027 ponderado por el area de las porciones (export_terreno_ZHG)"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "VM2_SUELO_2025", MON, "Valor del m2 de suelo de la ZHG de la actualizacion 2025"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "VM2_SUELO_2024", MON, "Valor del m2 de suelo de la ZHG de la actualizacion 2024"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "ZHF_2024", TXT, "ZHF del predio en 2024"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "ZHF_2025", TXT, "ZHF del predio en 2025"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "ZHF_2026", TXT, "ZHF del predio en 2026"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "PROTEGIDO_2024", TXT, "V si tenia suelo protegido en 2024, F si no"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "PROTEGIDO_2025", TXT, "V si tenia suelo protegido en 2025, F si no"),
+    ("SUELO DEL PREDIO (ZHG, se repite en cada construcción)", "PROTEGIDO_2026", TXT, "V si tenia suelo protegido en 2026, F si no"),
+
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_CONSTRUCCIONES", ENT, "Construcciones y anexos del predio en la liquidacion"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_EN_CERO", ENT, "De esas, cuantas quedaron en $ 0"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_COMPLETO", ENT, "1 si todas las construcciones del predio tomaron valor (su avaluo 2027 esta completo)"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_TERRENO_CAT_VIGENCIA", MON, "Terreno catastral en la base hoy (VTER)"),
-    ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_TERRENO_CAT_LIQ", MON, "Terreno catastral 2027: el proyectado x 0,7 donde el insumo lo trae; si no, el VTER"),
+    ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_TERRENO_CAT_LIQ", MON, "Terreno catastral 2027: suma de las porciones de la ZHG (AMETTERR x VALOR_M2_SUELO) x 0,7; si alguna porcion no tiene ZHG, el VTER; 0 si el metodo es INTEGRAL o TABLA SIN TERRENO"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_ORIGEN_TERRENO", TXT, "ZHG (export_terreno_ZHG), BASE (VTER de la base: alguna porcion sin ZHG) o SIN TERRENO (metodo INTEGRAL o TABLA SIN TERRENO)"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_CONSTRUCCIONES_CAT_VIGENCIA", MON, "Construcciones y anexos en la base hoy (VCONST + VANEXO)"),
     ("TOTAL DEL PREDIO (se repite en cada construcción)", "PREDIO_CONSTRUCCIONES_CAT_LIQ", MON, "Suma del valor catastral 2027 de sus construcciones y anexos"),
@@ -187,6 +198,14 @@ def armar() -> pd.DataFrame:
                                                  avaluo_liquidacion.terreno_zhg())
     d["PREDIO_ORIGEN_TERRENO"] = ter["ORIGEN_TERRENO"]
     d["PREDIO_TERRENO_CAT_LIQ"] = ter["TERRENO_CAT"]
+    # El suelo del predio (ZHG 2027, m2 2024-2027, ZHF y proteccion): la misma
+    # regla del detalle (exportar_detalle.completar_predio).
+    from exportar_detalle import completar_predio
+    suelo = completar_predio(d[["ID_PREDIO"]].copy())
+    for c in ("ZHG_2027", "VM2_SUELO_2027", "VM2_SUELO_2025", "VM2_SUELO_2024", "ZHF_2024",
+              "ZHF_2025", "ZHF_2026", "PROTEGIDO_2024", "PROTEGIDO_2025", "PROTEGIDO_2026"):
+        if c in suelo.columns:
+            d[c] = suelo[c].to_numpy()
     d["PREDIO_CONSTRUCCIONES_CAT_VIGENCIA"] = num("VCONST").fillna(0) + num("VANEXO").fillna(0)
     aval = num("AVALPRED")
     d["PREDIO_AVALUO_CAT_VIGENCIA"] = aval
