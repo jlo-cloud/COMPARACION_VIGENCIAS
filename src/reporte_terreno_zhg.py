@@ -38,8 +38,8 @@ import vista_zhg  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[1]
 ENTRADA = RAIZ / "input" / "export_liq"
-RUTA_TERRENO = ENTRADA / "export_terreno_ZHG_20261211.parquet"
-RUTA_PREDIO = ENTRADA / "export_predio_ZHG_20261211.parquet"
+RUTA_TERRENO = max(ENTRADA.glob("export_terreno_ZHG_*.parquet"))
+RUTA_PREDIO = max(ENTRADA.glob("export_predio_ZHG_*.parquet"))
 RUTA_ZHG_ANT = RAIZ / "input" / "otros" / "ZHG_2024_2025.parquet"
 RUTA_MARCAS_2026 = (RAIZ.parent / "EXPORT" / "export_2026" / "homologado" / "final"
                     / "predio_20260528_ZHG_marcado.parquet")
