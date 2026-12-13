@@ -268,15 +268,16 @@ def _ancho(col: str, fmt: str) -> int:
     return max(11, min(22, len(col) * 0.9))
 
 
-def _hoja_liquidacion(libro, f, d: pd.DataFrame) -> None:
+def _hoja_liquidacion(libro, f, d: pd.DataFrame, columnas=None, nombre="LIQUIDACION") -> None:
     """Fila 1: grupos; fila 2: columnas; de ahi para abajo una fila por
-    construccion. Se escribe fila a fila (constant_memory) con el formato de
-    cada columna."""
-    h = libro.add_worksheet("LIQUIDACION")
-    fmts = [f[fmt] for _, _, fmt, _ in COLUMNAS]
+    construccion (o por predio). Se escribe fila a fila (constant_memory) con
+    el formato de cada columna. `d` trae las columnas en el orden de `columnas`."""
+    COLUMNAS_H = COLUMNAS if columnas is None else columnas
+    h = libro.add_worksheet(nombre)
+    fmts = [f[fmt] for _, _, fmt, _ in COLUMNAS_H]
     # Encabezado de grupos, fusionado sobre sus columnas.
     ini = 0
-    grupos = [g for g, _, _, _ in COLUMNAS]
+    grupos = [g for g, _, _, _ in COLUMNAS_H]
     for j in range(1, len(grupos) + 1):
         if j == len(grupos) or grupos[j] != grupos[ini]:
             if j - 1 > ini:
@@ -285,11 +286,11 @@ def _hoja_liquidacion(libro, f, d: pd.DataFrame) -> None:
                 h.write(0, ini, grupos[ini], f["grupo"])
             ini = j
     h.set_row(1, 42)
-    for j, (_, col, fmt, _) in enumerate(COLUMNAS):
+    for j, (_, col, fmt, _) in enumerate(COLUMNAS_H):
         h.set_column(j, j, _ancho(col, fmt))
         h.write(1, j, col, f["head"])
-    h.freeze_panes(2, 3)
-    h.autofilter(1, 0, len(d) + 1, len(COLUMNAS) - 1)
+    h.freeze_panes(2, 3 if columnas is None else 2)
+    h.autofilter(1, 0, len(d) + 1, len(COLUMNAS_H) - 1)
 
     # Sin NaN (xlsxwriter no los escribe): None deja la celda vacia.
     valores = d.astype(object).where(d.notna(), None).to_numpy()
