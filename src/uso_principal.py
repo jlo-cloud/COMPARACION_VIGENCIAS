@@ -384,6 +384,28 @@ def uso_principal(df_predio, df_conv, df_noconv):
     )
 
 # ============================================================
+# 5b. CRITERIO 4: CONSTRUIDO QUE SIGUE SIN LETRA DE USO
+#     Pasa a CONST. por el acta del 18/02/2025, pero la ZHF no da uso:
+#     06 (no edificado -> S), 07 (espacio publico -> P) o sin ZHF.
+#     Se conserva la letra de uso de la base (la de la visita) cuando
+#     es de construido; si la base tampoco la tiene, queda como estaba.
+# ============================================================
+    letra_base = df_uso_p['TIPOUSO'].astype('string').str.strip()
+    mask_base_letra = (
+        (df_uso_p['TIPOPRED_AJUSTADO'] == 'CONST.') &
+        (
+            df_uso_p['TIPOUSO_AJUSTADO'].isin(['P', 'S']) |
+            df_uso_p['TIPOUSO_AJUSTADO'].isna()
+        ) &
+        letra_base.notna() & letra_base.ne('') &
+        ~letra_base.isin(['S', 'R', 'T', 'P'])
+    ).fillna(False).astype(bool)
+
+    df_uso_p.loc[mask_base_letra, 'TIPOUSO_AJUSTADO'] = letra_base[mask_base_letra].values
+    df_uso_p['USO_DESDE_BASE'] = mask_base_letra.astype(int)
+    print(f'Criterio 4: construidos sin uso en la ZHF que toman la letra de la base: {int(mask_base_letra.sum())}')
+
+# ============================================================
 # 6. VALIDACIÓN FINAL (OPCIONAL PERO RECOMENDADA)
 # ============================================================
     print(
