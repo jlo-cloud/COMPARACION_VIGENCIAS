@@ -32,8 +32,10 @@ VERSION_TABLAS=V1 python src/main.py
 - **Vigencias** 2025, 2026 y 2027: cada una con las reglas de su ejercicio
   sobre la base de hoy. Solo se liquida lo marcado y la salida
   (`LIQUIDACION_VIGENCIAS.parquet`) trae las columnas `*_VIG_<vigencia>`
-  (`src/liquidar_vigencias.py`). Los modelos aplican a 2025 y 2026; 2027 no
-  tiene.
+  (`src/liquidar_vigencias.py`). Los modelos aplican a las tres: 2025 y 2026
+  con sus familias (`Modelos/models_2024`, `Modelos/models_2025`) y 2027 con
+  `Modelos/models_2026`, que hoy solo trae apartamentos en PH (comercio y
+  oficinas en PH siguen en 0).
 - **Tipo de corrida:**
   - *Preliquidación*: parquet y resumen en Excel; los avisos dejan seguir.
   - *Liquidación* (solo 2027): además el avalúo de cada predio en formato

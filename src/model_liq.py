@@ -153,7 +153,7 @@ MODO_INFORME = None
 # comuna ya esta hecho, y hecho a favor de 2025 en las comunas 03 y 22.
 RUTA_CONSTRUCCIONES = insumos.base_construcciones('./output/todas_las_construcciones.parquet')
 
-RUTA_MODELOS_2025 = insumos.carpeta_modelos('models', './Modelos/models')
+RUTA_MODELOS_2025 = insumos.carpeta_modelos('models_2025', './Modelos/models_2025')
 RUTA_MODELOS_2024 = insumos.carpeta_modelos('models_2024', './Modelos/models_2024')
 # Los de PRODUCCION, los que nombra Modelos/models_2024/model_liq_consolidado.py.
 # El M4 es un CombinedModel con el RobustScaler adentro y se carga con
@@ -1277,6 +1277,186 @@ def ejecutar_modelos(df_const):
     print("="*70)
     
     return df_liq_modelos
+
+
+# =====================================================================
+# FAMILIA 2026: LOS MODELOS DE LA VIGENCIA 2027
+# =====================================================================
+# Cada .pkl es un paquete (dict) de cloudpickle: 'modelo' (el estimador),
+# 'entradas', 'variables' (rol de cada una), 'agrupar' y 'columnas_X'. Trae
+# tambien una funcion 'predecir', pero NO se usa: es codigo serializado desde
+# otra version de Python y aqui su bytecode no se lee bien. Se replica con lo
+# que el paquete declara (ver preparar_X_2026), que es lo mismo que ella hace:
+#   continua  -> tal cual          log -> LOG_<var> = ln(x), exige x > 0
+#   categorica -> grupo de AGRUPAR y dummies, alineadas a columnas_X
+#   respuesta -> el modelo predice ln(VALOR_IM2): se devuelve exp(prediccion)
+#
+# VALOR_IM2 es INTEGRAL y COMERCIAL por m2, como el VM2_MOD de las otras
+# familias: avaluo_liquidacion lo multiplica por el area y no suma terreno
+# (MODELO es integral). El catastral es x0.7.
+RUTA_MODELOS_2026 = insumos.carpeta_modelos('models_2026', './Modelos/models_2026')
+
+# Destino de cada modelo de la familia, por el 'uso' que declara el paquete.
+MODELOS_2026 = {'001': 'Modelo_Apartamentos_*.pkl'}
+
+_paquetes_2026 = {}
+
+
+def paquete_2026(destino):
+    """El paquete mas reciente del destino en Modelos/models_2026, o None."""
+    if destino in _paquetes_2026:
+        return _paquetes_2026[destino]
+    patron = MODELOS_2026.get(destino)
+    archivos = sorted(glob.glob(os.path.join(RUTA_MODELOS_2026, patron))) if patron else []
+    paquete = None
+    if not archivos:
+        print(f"⚠️ Familia 2026: no hay {patron} en {RUTA_MODELOS_2026}")
+    elif cloudpickle is None:
+        print("⚠️ Familia 2026: falta cloudpickle para leer los paquetes")
+    else:
+        import warnings
+        with warnings.catch_warnings():
+            # Entrenado con scikit-learn 1.9.1: la advertencia de version sale
+            # siempre; la equivalencia se comprobo prediciendo con las dos.
+            warnings.simplefilter('ignore')
+            with open(archivos[-1], 'rb') as f:
+                paquete = cloudpickle.load(f)
+        paquete['archivo'] = os.path.basename(archivos[-1])
+        print(f"📦 Familia 2026, destino {destino}: {paquete['archivo']} "
+              f"({paquete.get('uso')}, {paquete.get('nombre')}, {paquete.get('fecha')})")
+    _paquetes_2026[destino] = paquete
+    return paquete
+
+
+def preparar_X_2026(df, paquete):
+    """
+    La X del modelo a partir de las entradas originales. Devuelve (X, validas):
+    X solo de las filas validas, alineada a columnas_X. Una fila no es valida si
+    le falta una entrada, si una variable 'log' es <= 0 o si un nivel
+    categorico no tiene grupo en AGRUPAR (p.ej. una comuna que el modelo no vio).
+    """
+    import re
+    variables, agrupar = paquete['variables'], paquete.get('agrupar', {})
+    validas = pd.Series(True, index=df.index)
+    partes = {}
+    for c, rol in variables.items():
+        if rol == 'respuesta':
+            continue
+        if rol == 'continua':
+            v = pd.to_numeric(df[c], errors='coerce').astype(float)
+            validas &= v.notna()
+            partes[c] = v
+        elif rol == 'log':
+            v = pd.to_numeric(df[c], errors='coerce').astype(float)
+            validas &= v.gt(0)
+            partes['LOG_' + c] = np.log(v.where(v > 0))
+        elif rol == 'categorica':
+            nivel = pd.to_numeric(df[c], errors='coerce')
+            mapa = {int(n): g for g, ns in agrupar.get(c, {}).items() for n in ns}
+            grupo = nivel.map(lambda n: mapa.get(int(n)) if pd.notna(n) else None)
+            validas &= grupo.notna()
+            for g in agrupar.get(c, {}):
+                partes[f"{c}_{re.sub(r'\W+', '_', str(g))}"] = grupo.eq(g).astype(float)
+        else:
+            raise ValueError(f"{c}: rol '{rol}' no se sabe preparar")
+    X = pd.DataFrame(partes, index=df.index)
+    X = X.reindex(columns=paquete['columnas_X'], fill_value=0.0)
+    return X[validas], validas
+
+
+def entradas_2026(df_mod, ruta_predio_zhg=None):
+    """
+    Las 11 entradas del modelo de apartamentos, por construccion.
+
+    PUNTCONS, TPISCONS, ANOCONST, ARECPRED, ESTRPRED, LATITUDE y LONGITUDE
+    vienen con la construccion. Lo demas:
+      VALOR_M2_SUELO  del export_predio_ZHG mas reciente (ponderado por
+                      PORCENTAJE): el del pipeline esta vacio en el 97% de
+                      las unidades PH.
+      NUM_PRED_TERR   predios del mismo terreno (NPN[:21]) en ese export.
+      TOPOGRAFIA      posicion 8 de la ZHF de la vigencia (la del export ZHG
+                      si la construccion no la trae).
+      COMUNA          NPN[9:11].
+    """
+    e = df_mod.copy()
+    ruta = ruta_predio_zhg or max(glob.glob('./input/export_liq/export_predio_ZHG_*.parquet'))
+    p = pd.read_parquet(ruta, columns=['ID_PREDIO', 'NUMERO_PREDIAL_NACIONAL', 'VALOR_M2_SUELO',
+                                       'PORCENTAJE', 'LATITUDE', 'LONGITUDE', 'ZHF'])
+    p['ID_PREDIO'] = p['ID_PREDIO'].astype(str).str.strip()
+    p['VALOR_M2_SUELO'] = pd.to_numeric(p['VALOR_M2_SUELO'], errors='coerce')
+    p['PESO'] = pd.to_numeric(p['PORCENTAJE'], errors='coerce').fillna(100).clip(lower=0)
+    p['_VxP'] = p['VALOR_M2_SUELO'] * p['PESO']
+    con = p[p['VALOR_M2_SUELO'] > 0].groupby('ID_PREDIO')[['_VxP', 'PESO']].sum()
+    suelo = (con['_VxP'] / con['PESO'].replace(0, np.nan))
+    u = p.drop_duplicates('ID_PREDIO')
+    terreno = u['NUMERO_PREDIAL_NACIONAL'].astype(str).str.strip().str[:21]
+    num_terr = terreno.map(terreno.value_counts())
+    num_terr.index = u['ID_PREDIO']
+    coord = u.set_index('ID_PREDIO')[['LATITUDE', 'LONGITUDE']].apply(pd.to_numeric, errors='coerce')
+
+    ids = e['ID_PREDIO'].astype(str).str.strip()
+    e['VALOR_M2_SUELO'] = ids.map(suelo).values
+    e['NUM_PRED_TERR'] = ids.map(num_terr).values
+    for c in ('LATITUDE', 'LONGITUDE'):
+        propia = pd.to_numeric(e[c], errors='coerce') if c in e.columns else pd.Series(np.nan, index=e.index)
+        e[c] = propia.fillna(ids.map(coord[c]))
+    # La ZHF de la construccion; si viene vacia, la del export ZHG.
+    zhf = e['ZHF'].astype(str).str.strip()
+    zhf_exp = ids.map(u.set_index('ID_PREDIO')['ZHF'].astype(str).str.strip())
+    zhf = zhf.where(zhf.str.len() >= 11, zhf_exp)
+    e['TOPOGRAFIA'] = zhf.str[7:8]
+    e['COMUNA'] = e['NUMERO_PREDIAL_NACIONAL'].astype(str).str.strip().str[9:11]
+    print(f"🏷️ Familia 2026: suelo y predios por terreno de {os.path.basename(ruta)} | "
+          f"suelo en {int(e['VALOR_M2_SUELO'].gt(0).sum()):,} de {len(e):,}")
+    return e
+
+
+def ejecutar_modelos_2026(df_const, ruta_predio_zhg=None):
+    """
+    Corre la familia 2026 sobre lo que va por modelo (TABLA_ORIGEN = MODELO).
+    Devuelve solo las construcciones que predice, con VM2_MOD (comercial
+    integral por m2), MODELO_USADO, GRUPO_MODELO y las entradas que leyo; las
+    demas las repone Liquidacion_tablas en cero, como con las otras familias.
+    """
+    df_mod = df_const[df_const['TABLA_ORIGEN'] == 'MODELO'].copy()
+    if df_mod.empty:
+        return pd.DataFrame()
+    df_mod['DESTINOCONS'] = df_mod['DESTINOCONS'].astype(str).str.strip().str.zfill(3)
+    salida = []
+    for destino in MODELOS_2026:
+        base = df_mod[df_mod['DESTINOCONS'] == destino]
+        paq = paquete_2026(destino)
+        if base.empty or paq is None:
+            continue
+        base = entradas_2026(base, ruta_predio_zhg)
+        X, validas = preparar_X_2026(base, paq)
+        base['VM2_MOD'] = 0.0
+        if len(X):
+            base.loc[X.index, 'VM2_MOD'] = np.exp(np.asarray(paq['modelo'].predict(X), dtype=float))
+        base['MODELO_USADO'] = f"{paq.get('uso')}_{paq.get('nombre')}_2026"
+        base['GRUPO_MODELO'] = '2026'
+        base['ARCHIVO_MODELO'] = paq['archivo']
+        # Las entradas tal como las leyo el modelo quedan con sufijo _MOD; las
+        # columnas propias de la construccion vuelven a su valor del pipeline.
+        for c in paq['entradas']:
+            base[c + '_MOD'] = base[c]
+            if c in df_mod.columns:
+                base[c] = df_mod.loc[base.index, c]
+            else:
+                base = base.drop(columns=c)
+        y = base.loc[validas, 'VM2_MOD']
+        print(f"✅ Familia 2026 {paq.get('uso')} (destino {destino}): {len(y):,} predicciones de "
+              f"{len(base):,}" + (f" | mediana {y.median():,.0f} $/m2" if len(y) else ""))
+        faltan = base[~validas]
+        if len(faltan):
+            motivos = {c: int(pd.to_numeric(faltan[c + '_MOD'], errors='coerce').isna().sum())
+                       for c in paq['entradas']
+                       if pd.to_numeric(faltan[c + '_MOD'], errors='coerce').isna().any()}
+            print(f"   {len(faltan):,} sin prediccion (entradas faltantes o fuera de lo que el "
+                  f"modelo vio): {motivos}")
+        salida.append(base[validas])
+    sal = [s for s in salida if len(s)]
+    return pd.concat(sal, ignore_index=True) if sal else pd.DataFrame()
 
 
 # =====================================================================

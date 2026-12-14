@@ -116,12 +116,12 @@ def comunas():
 # actual la 2027. Las tablas de 2024 y 2025 estan dentro de su codigo; las de
 # 2027 se eligen por version en input/tablas_de valor/input/.
 VIGENCIAS = {
-    # 2027 todavia no tiene modelos: lo que va por modelo queda en 0 y la
-    # casilla no se puede prender (usaria las familias 2024/2025).
+    # 2027 tiene su propia familia (models_2026). Hoy solo apartamentos (001);
+    # comercio (028) y oficinas (034) en PH siguen en 0 hasta que llegue su modelo.
     2027: {"etiqueta": "2027 - propuesta actual", "reglas": "Liquidacion_tablas.py",
-           "tablas": "por version (input/tablas_de valor/input)", "modelos": None},
+           "tablas": "por version (input/tablas_de valor/input)", "modelos": "models_2026"},
     2026: {"etiqueta": "2026 - reglas del ejercicio 2025", "reglas": "Liquidacion_tablas_2025.py",
-           "tablas": "las del ejercicio 2025 (en el codigo)", "modelos": "models"},
+           "tablas": "las del ejercicio 2025 (en el codigo)", "modelos": "models_2025"},
     2025: {"etiqueta": "2025 - reglas del ejercicio 2024", "reglas": "Liquidacion_tablas_2024.py",
            "tablas": "las del ejercicio 2024 (en el codigo)", "modelos": "models_2024"},
 }

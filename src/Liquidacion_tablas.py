@@ -11,7 +11,7 @@ import glob
 from datetime import datetime
 import gc
 
-from model_liq import ejecutar_modelos
+from model_liq import ejecutar_modelos_2026
 import insumos
 from control import crono, control  # tiempos y control de filas
 from consolidar_tablas import tabla_valor_vigente
@@ -222,9 +222,11 @@ def tablas_liquidacion(df_const):
 
     # Las construcciones que van por modelo (condicion 2 de abajo) quedan SIEMPRE
     # en TABLA_ORIGEN = 'MODELO': una tabla no reemplaza a un modelo. Este
-    # interruptor solo decide si se CORREN los modelos. En False no se corren y
-    # esas construcciones quedan con VM2 = 0, pendientes de modelo.
-    LIQUIDAR_CON_MODELO = insumos.modelos_activos(2027, False)
+    # interruptor solo decide si se CORREN los modelos (familia 2026, en
+    # Modelos/models_2026). En False no se corren y esas construcciones quedan
+    # con VM2 = 0, pendientes de modelo. Hoy la familia solo tiene apartamentos
+    # (001): comercio (028) y oficinas (034) en PH siguen en 0.
+    LIQUIDAR_CON_MODELO = insumos.modelos_activos(2027, True)
 
     df_const['ACONCONS'] = pd.to_numeric(df_const['ACONCONS'], errors='coerce')
 
@@ -1676,7 +1678,7 @@ def tablas_liquidacion(df_const):
 
     
     if LIQUIDAR_CON_MODELO:
-        df_liq_modelo = ejecutar_modelos(df_const)
+        df_liq_modelo = ejecutar_modelos_2026(df_const)
     else:
         # Modelo apagado: las construcciones de MODELO se conservan, sin valor.
         df_liq_modelo = df_const[df_const['TABLA_ORIGEN'] == 'MODELO'].copy()

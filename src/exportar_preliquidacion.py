@@ -25,13 +25,13 @@ import pandas as pd
 import avaluo_liquidacion as av
 import exportar_liquidacion as el
 import reglas_rurales
-from comparacion_vigencia import CONFIG, crear_rango_variacion, grupo_comunas
+from comparacion_vigencia import CONFIG, crear_rango_variacion, factor_comercial, grupo_comunas
 
 TXT, MON, PCT, ENT, AREA, DEC = el.TXT, el.MON, el.PCT, el.ENT, el.AREA, el.DEC
 G_ID, G_UB, G_PR, G_SU = "IDENTIFICACIÓN", "UBICACIÓN", "DATOS DEL PREDIO", "SUELO (ZHG)"
 G_LQ, G_MA = "LIQUIDACIÓN", "MARCAS (1 si alguna construcción la tiene)"
 G_BA, G_CA, G_CO = "AVALÚO CATASTRAL 2026 (BASE)", "AVALÚO CATASTRAL 2027", "AVALÚO COMERCIAL 2027"
-G_BC = "AVALÚO COMERCIAL 2026 (BASE / 0,7)"
+G_BC = "AVALÚO COMERCIAL 2026 (BASE / FACTOR COMERCIAL)"
 G_VA = "VARIACIÓN 2027 vs 2026"
 
 COLUMNAS_PREDIO = [
@@ -89,11 +89,12 @@ COLUMNAS_PREDIO = [
     (G_CA, "CONSTRUCCIONES_LIQ", MON, "Construcciones catastral 2027"),
     (G_CA, "ANEXOS_LIQ", MON, "Anexos catastral 2027"),
     (G_CA, "AVALUO_LIQ", MON, "Avaluo catastral 2027: terreno + construcciones + anexos"),
-    (G_BC, "VTER_COM_BASE", MON, "Terreno comercial 2026: VTER / 0,7"),
-    (G_BC, "VCONST_COM_BASE", MON, "Construcciones comercial 2026: VCONST / 0,7"),
-    (G_BC, "VANEXO_COM_BASE", MON, "Anexos comercial 2026: VANEXO / 0,7"),
+    (G_BC, "F_COMERCIAL", DEC, "Factor comercial de la construccion: 0,7 en comunas actualizadas 2024-2025, 0,6 en las demas y en lo rural"),
+    (G_BC, "VTER_COM_BASE", MON, "Terreno comercial 2026: VTER / 0,7 (el terreno no distingue comuna)"),
+    (G_BC, "VCONST_COM_BASE", MON, "Construcciones comercial 2026: VCONST / F_COMERCIAL"),
+    (G_BC, "VANEXO_COM_BASE", MON, "Anexos comercial 2026: VANEXO / F_COMERCIAL"),
     (G_BC, "VALOR_CONST_COM_BASE", MON, "Construcciones + anexos comercial 2026"),
-    (G_BC, "AVALUO_COM_BASE", MON, "Avaluo comercial 2026: AVALPRED / 0,7"),
+    (G_BC, "AVALUO_COM_BASE", MON, "Avaluo comercial 2026: VTER_COM_BASE + VALOR_CONST_COM_BASE"),
     (G_BC, "VM2_TERR_COM_BASE", MON, "Valor comercial del m2 de terreno 2026: VTER_COM_BASE / AREAPRED"),
     (G_CO, "TERRENO_COM_LIQ", MON, "Terreno comercial 2027"),
     (G_CO, "CONSTRUCCIONES_COM_LIQ", MON, "Construcciones comercial 2027"),
@@ -141,7 +142,7 @@ _EXTRA_LIQ = [("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "CAT_USO", TXT, "Categoria de
               ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "VM2_MOD", MON, "VM2 comercial del modelo (MODELO)"),
               ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "VM2_ESP_2026", MON, "VM2 comercial especial 2026"),
               ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "LIQ_PARQUEADERO", MON, "Valor comercial del cupo (garajes)"),
-              ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "VALORCONS_COM_VIGENCIA", MON, "Valor comercial 2026 de la construccion: valor en la base / 0,7"),
+              ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "VALORCONS_COM_VIGENCIA", MON, "Valor comercial 2026 de la construccion: valor en la base / factor comercial (0,7 comunas actualizadas 2024-2025; 0,6 las demas y lo rural)"),
               ("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "VM2_COM_VIGENCIA", MON, "VM2 comercial 2026: VALORCONS_COM_VIGENCIA / AREA_CONST")]
 _i = next(i for i, c in enumerate(COLUMNAS_CONS) if c[1] == "VALORCONS_CAT_VIGENCIA") + 1
 COLUMNAS_CONS[_i:_i] = _EXTRA_LIQ
@@ -173,7 +174,7 @@ def construcciones_con_marcas() -> pd.DataFrame:
                   if col in liq else "")
     for col in ("VM2_MOD", "VM2_ESP_2026", "LIQ_PARQUEADERO"):
         d[col] = ids.map(pd.to_numeric(liq[col], errors="coerce")).to_numpy() if col in liq else np.nan
-    d["VALORCONS_COM_VIGENCIA"] = d["VALORCONS_CAT_VIGENCIA"] / CONFIG["factor_catastral"]
+    d["VALORCONS_COM_VIGENCIA"] = d["VALORCONS_CAT_VIGENCIA"] / factor_comercial(d).to_numpy()
     area = pd.to_numeric(d["AREA_CONST"], errors="coerce")
     d["VM2_COM_VIGENCIA"] = (d["VALORCONS_COM_VIGENCIA"] / area).where(area > 0)
     esp = pd.to_numeric(liq["ESPECIAL"], errors="coerce").fillna(0).astype(int) if "ESPECIAL" in liq else None
@@ -257,12 +258,16 @@ def predios(cons: pd.DataFrame) -> pd.DataFrame:
     p["AREA_LOTE_PH"] = lote.transform("sum")
     p["NO_UNIDADES_PH"] = lote.transform("size")
 
-    # Comercial 2026: la base / 0,7, para comparar con el comercial 2027.
-    fc = CONFIG["factor_catastral"]
-    for b, c in (("VTER", "VTER_COM_BASE"), ("VCONST", "VCONST_COM_BASE"),
-                 ("VANEXO", "VANEXO_COM_BASE"), ("AVALPRED", "AVALUO_COM_BASE")):
-        p[c] = p[b] / fc
+    # Comercial 2026, para comparar con el comercial 2027. Como en la
+    # comparacion (comparacion_vigencia.factor_comercial): las construcciones y
+    # anexos se dividen por 0,7 en las comunas actualizadas 2024-2025 y por
+    # 0,6 en las demas y en lo rural; el terreno siempre por 0,7.
+    p["F_COMERCIAL"] = factor_comercial(p).to_numpy()
+    p["VTER_COM_BASE"] = p["VTER"] / CONFIG["factor_comercial_terreno"]
+    p["VCONST_COM_BASE"] = p["VCONST"] / p["F_COMERCIAL"]
+    p["VANEXO_COM_BASE"] = p["VANEXO"] / p["F_COMERCIAL"]
     p["VALOR_CONST_COM_BASE"] = p["VCONST_COM_BASE"].fillna(0) + p["VANEXO_COM_BASE"].fillna(0)
+    p["AVALUO_COM_BASE"] = (p["VTER_COM_BASE"].fillna(0) + p["VALOR_CONST_COM_BASE"]).where(p["AVALPRED"].notna())
     p["VALOR_CONST_COM_LIQ"] = p["CONSTRUCCIONES_COM_LIQ"] + p["ANEXOS_COM_LIQ"]
     areap = p["AREAPRED"].where(p["AREAPRED"] > 0)
     p["VM2_TERR_COM_BASE"] = p["VTER_COM_BASE"] / areap

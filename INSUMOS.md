@@ -56,7 +56,8 @@ comercio y oficinas en PH).
 
 | Carpeta | Archivos |
 |---|---|
-| `Modelos/models/` | `modelo_gbr_M1.pkl`, `M3_RF_20251221.pkl`, `pipeline_M02_DIF_023.pkl`, `pipeline_M02_IGUAL_023.pkl` |
+| `Modelos/models_2026/` | `Modelo_Apartamentos_<modelo>_<fecha>.pkl` (vigencia 2027; se toma el más reciente) |
+| `Modelos/models_2025/` | `modelo_gbr_M1.pkl`, `M3_RF_20251221.pkl`, `pipeline_M02_DIF_023.pkl`, `pipeline_M02_IGUAL_023.pkl` |
 | `Modelos/models_2024/` | `21_12_2024_model_GBR_M1.pkl`, `21_12_2024_model_XGB_M3.pkl`, `M4_OFICINAS_20241227.pkl` |
 
 Con todo eso en su sitio:
