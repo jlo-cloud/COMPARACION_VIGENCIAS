@@ -1544,9 +1544,13 @@ DICCIONARIO_DETALLE = [
     ("EDAD_2023", "Solo rural: edad de la construcción a 2023 (2023 - ANOCONST), la de la liquidación de la actualización rural 2023", ""),
     ("EDAD", "Edad de la construcción en años, a 2027 (2027 - ANOCONST); vacía si no hay año válido", ""),
     ("INCONSISTENCIA_2023", "Solo rural: 1 si la construcción vale menos por m² que las de puntaje más bajo",
-     "Es BAJA_A_MAYOR_PUNTAJE = SI del Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL: valor m² vigente 2026 "
-     "menor que la mediana del mismo uso 2023 y año de construcción con el puntaje inmediatamente inferior. "
-     "Se cruza por ID_PREDIO, puntaje, año y área. Vacía en lo urbano"),
+     "Se calcula en cada corrida (inconsistencia_2023.py): valor m² vigente 2026 (VALORCONS / ACONCONS) "
+     "menor que la mediana del mismo uso 2023 y año de construcción con el puntaje inmediatamente inferior, "
+     "sobre las convencionales rurales con valor de la base cruzada. Vacía en lo urbano"),
+    ("DETALLE_INCONSISTENCIA_2023", "Solo rural: cómo se liquidaba en 2023 y cómo se liquida en 2027",
+     "Era modelo y sigue modelo, era modelo y ahora tabla, era tabla y sigue tabla, ... 2023: modelo en los "
+     "usos 001, 012, 013, 023, 032 y 037. 2027: modelo el destino 001, tabla los destinos con regla rural, "
+     "sin regla rural los demás. Vacío en lo urbano y en anexos"),
     ("ACONCONS", "Area construida segun la base",
      "0 en anexos y parqueaderos: su area va en AREA_CONST"),
     ("AREA_CONST", "Area construida con que liquida 2026",
@@ -1664,6 +1668,7 @@ COLUMNAS_EXCEL_DETALLE = [
     # Marcas (las mismas de los filtros de la app de revision).
     "ESPECIAL", "PREDIO_ESPECIAL", "INTEGRAL_ESPECIAL", "INFORMALIDAD",
     "CAMBIO_FISICO", "CAMBIO_RECONOCIMIENTO", "INCONSISTENCIA_2023",
+    "DETALLE_INCONSISTENCIA_2023",
     "USO_ZHF", "CLASIFICACION_SUELO", "AREA_MANEJO", "CLAVE",
     "PUNTCONS", "ANOCONST", "EDAD_2023", "EDAD", "ACONCONS", "AREA_CONST",
     "VTER_CAT_BASE", "VTER_CAT_LIQ", "VTER_COM_BASE", "VTER_COM_LIQ",
@@ -2251,22 +2256,24 @@ def comparacion_vigencia(df_liq: pd.DataFrame | None = None,
         print(f"\n   Detalle fila a fila: {CONFIG['parquet_detalle']} "
               f"({len(det):,} construcciones)")
 
-        # Inconsistencia 2023 (solo rural): la marca BAJA_A_MAYOR_PUNTAJE del
-        # Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL (input/otros), cruzada en
-        # inconsistencia_2023.py. Reemplaza a AFECTADOS_2023. Va al detalle y a
-        # los recortes de la app: por construccion, y por predio con 1 si alguna
-        # de sus construcciones la tiene. En lo urbano queda vacia.
+        # Inconsistencia 2023 (solo rural) y su detalle (era modelo y ahora
+        # tabla...): se calculan en inconsistencia_2023.py con la base cruzada
+        # de esta corrida, sin archivos aparte. Van al detalle (y de ahi a la
+        # comparacion de versiones); la marca va tambien a los recortes de la
+        # app: por construccion, y por predio con 1 si alguna de sus
+        # construcciones la tiene. En lo urbano quedan vacias.
         try:
             import inconsistencia_2023 as inc
-            det[inc.COLUMNA] = inc.marcar(det)
+            det = inc.agregar(det)
             det.to_parquet(CONFIG["parquet_detalle"], index=False)
             if aval is not None and not aval.empty:
+                rural_aval = aval["ZONA"].astype(str) == "RURAL"
                 predios_inc = set(det.loc[det[inc.COLUMNA] == 1, "ID_PREDIO"].astype(str))
                 aval[inc.COLUMNA] = (aval["ID_PREDIO"].astype(str).isin(predios_inc)
-                                     .astype(int)
-                                     .where(aval["ZONA"].astype(str) == "RURAL"))
-            print(f"   Inconsistencia 2023 (rural): "
-                  f"{int((det[inc.COLUMNA] == 1).sum()):,} construcciones comparables")
+                                     .astype(int).where(rural_aval))
+                casos = inc.detalle_predio(det)
+                aval[inc.DETALLE] = (aval["ID_PREDIO"].astype(str).str.strip().map(casos)
+                                     .fillna("").where(rural_aval, ""))
         except Exception as e:                           # pragma: no cover
             print(f"   (no se pudo marcar INCONSISTENCIA_2023: {e})")
 

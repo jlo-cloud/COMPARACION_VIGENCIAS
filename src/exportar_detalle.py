@@ -171,21 +171,16 @@ def completar_predio(det: pd.DataFrame) -> pd.DataFrame:
 
 
 def marcar_inconsistencia_2023(det: pd.DataFrame) -> pd.DataFrame:
-    """Solo rural: EDAD_2023 (la edad de la liquidacion rural 2023) e
-    INCONSISTENCIA_2023, la marca del Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL
-    (ver inconsistencia_2023.py). Se marca sobre todas las filas de la hoja,
-    tambien las que quedaron en $ 0. En lo urbano quedan vacias."""
+    """Solo rural: EDAD_2023 (la edad de la liquidacion rural 2023),
+    INCONSISTENCIA_2023 y DETALLE_INCONSISTENCIA_2023, que se calculan en
+    inconsistencia_2023.py con la base cruzada de la corrida. Se marca sobre
+    todas las filas de la hoja, tambien las que quedaron en $ 0. En lo urbano
+    quedan vacias."""
     import inconsistencia_2023 as inc
     rural = det["ZONA"].astype(str).eq("RURAL")
     anio = pd.to_numeric(det["ANOCONST"], errors="coerce")
     det["EDAD_2023"] = (2023 - anio).where(rural)
-    try:
-        det[inc.COLUMNA] = inc.marcar(det)
-        print(f"   Inconsistencia 2023 (rural): {int((det[inc.COLUMNA] == 1).sum()):,} filas")
-    except FileNotFoundError as e:
-        det[inc.COLUMNA] = np.nan
-        print(f"   (sin INCONSISTENCIA_2023: {e})")
-    return det
+    return inc.agregar(det)
 
 
 def armar_detalle() -> pd.DataFrame:

@@ -80,11 +80,13 @@ COLUMNAS_PREDIO = [
     (G_MA, "CAMBIO_FISICO", ENT, "Cambio fisico"),
     (G_MA, "CAMBIO_RECONOCIMIENTO", ENT, "Reconocimiento le corrigio uso, puntaje, area, pisos o año"),
     (G_MA, "CAMBIO_TIPOLOGIA_ZHF", ENT, "La tipologia de la ZHF cambio frente a la anterior"),
-    (G_MA, "INCONSISTENCIA_2023", ENT, "Solo rural: marca BAJA_A_MAYOR_PUNTAJE"),
+    (G_MA, "INCONSISTENCIA_2023", ENT,
+     "Solo rural: 1 si el valor m2 vigente 2026 es menor que la mediana del mismo uso 2023 y anio de "
+     "construccion con el puntaje inmediatamente inferior (inconsistencia_2023.py)"),
     (G_MA, "DETALLE_INCONSISTENCIA_2023", TXT,
-     "Solo rural: metodo 2023 frente a metodo 2027 (METODO_2023 y METODO_2027 del Excel de marcas): "
-     "era modelo y sigue modelo, era modelo y ahora tabla, era tabla y sigue tabla... En el predio, "
-     "los casos de sus construcciones marcadas (si ninguna, los de todas), separados por ' / '"),
+     "Solo rural: metodo 2023 frente a metodo 2027: era modelo y sigue modelo, era modelo y ahora tabla, "
+     "era tabla y sigue tabla... En el predio, los casos de sus construcciones marcadas (si ninguna, "
+     "los de todas), separados por ' / '"),
     (G_BA, "VTER", MON, "Terreno en la base hoy"),
     (G_BA, "VCONST", MON, "Construcciones en la base hoy"),
     (G_BA, "VANEXO", MON, "Anexos en la base hoy"),
@@ -189,17 +191,8 @@ def construcciones_con_marcas() -> pd.DataFrame:
         d["CAMBIO_TIPOLOGIA_ZHF"] = ids.map(cambio.isin(["SI", "1", "TRUE"]).astype(int)).fillna(0).astype(int).to_numpy()
     else:
         d["CAMBIO_TIPOLOGIA_ZHF"] = 0
-    try:
-        marcas = inc.leer_marcas()
-        d[inc.COLUMNA] = inc.marcar(d, marcas=marcas).to_numpy()
-        d[inc.DETALLE] = inc.detallar(d, marcas=marcas).to_numpy()
-        print(f"   Inconsistencia 2023 (rural): {int((d[inc.COLUMNA] == 1).sum()):,} construcciones marcadas")
-    except Exception as e:  # noqa: BLE001 -- la marca es opcional, pero se avisa
-        print(f"   AVISO: INCONSISTENCIA_2023 y su detalle salen VACIOS: {e}\n"
-              f"   Ponga {inc.ARCHIVO} en {inc.CARPETA} y vuelva a correr.")
-        d[inc.COLUMNA] = np.nan
-        d[inc.DETALLE] = ""
-    return d
+    # Se calculan aqui con la base cruzada de la corrida (inconsistencia_2023.py).
+    return inc.agregar(d)
 
 
 def predios(cons: pd.DataFrame) -> pd.DataFrame:

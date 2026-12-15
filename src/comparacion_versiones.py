@@ -32,7 +32,9 @@ LLAVE = ["ID_PREDIO", "CONSTRUCCION_ID"]
 # Lo que es igual en todas las versiones: sale de la mas reciente que lo traiga.
 FIJAS = ["NUMERO_PREDIAL_NACIONAL", "COMUNA", "GRUPO_COMUNAS", "ESTRPRED",
          "USO_LADM", "CONDICION", "TABLA_ORIGEN", "ACTIVIDAD_ECONOMICA",
-         "PUNTCONS", "AREA_CONST", "VM2_CAT_VIGENCIA", "AVALUO_CAT_VIGENCIA"]
+         "PUNTCONS", "AREA_CONST", "VM2_CAT_VIGENCIA", "AVALUO_CAT_VIGENCIA",
+         # Solo rural (inconsistencia_2023.py): no dependen de la version de las tablas.
+         "INCONSISTENCIA_2023", "DETALLE_INCONSISTENCIA_2023"]
 # Lo que cambia con la version.
 POR_VERSION = ["TABLA_VALOR", "VM2_CAT_LIQ", "VARIACION_CAT_PCT",
                "AVALUO_CAT_LIQ", "VARIACION_AVALUO_CAT_PCT"]
@@ -127,6 +129,10 @@ def comparar_versiones(versiones: list | None = None) -> str | None:
            ("CATEGORIA", "Familia de la tabla: T1_RESIDENCIAL, T3_COMERCIAL..."),
            ("VM2_CAT_VIGENCIA", "VM2 catastral de la vigencia 2026 (igual en todas las versiones)"),
            ("AVALUO_CAT_VIGENCIA", "Avaluo catastral 2026 del predio"),
+           ("INCONSISTENCIA_2023", "Solo rural: 1 si el valor m2 vigente 2026 es menor que la mediana "
+                                   "del mismo uso 2023 y anio con el puntaje inmediatamente inferior"),
+           ("DETALLE_INCONSISTENCIA_2023", "Solo rural: metodo 2023 frente a 2027 (era modelo y sigue "
+                                           "modelo, era modelo y ahora tabla, ...)"),
            ("TABLA_VALOR_<V>", "Columna del Excel de tablas de donde salio el VM2 en esa version"),
            ("VM2_CAT_LIQ_<V>", "VM2 catastral 2027 con esa version"),
            ("VARIACION_CAT_PCT_<V>", "Variacion del VM2 2027 con esa version contra 2026 (%)"),
