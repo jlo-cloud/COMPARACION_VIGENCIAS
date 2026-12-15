@@ -80,7 +80,13 @@ COLUMNAS_PREDIO = [
     (G_MA, "CAMBIO_FISICO", ENT, "Cambio fisico"),
     (G_MA, "CAMBIO_RECONOCIMIENTO", ENT, "Reconocimiento le corrigio uso, puntaje, area, pisos o año"),
     (G_MA, "CAMBIO_TIPOLOGIA_ZHF", ENT, "La tipologia de la ZHF cambio frente a la anterior"),
-    (G_MA, "INCONSISTENCIA_2023", ENT, "Solo rural: marca BAJA_A_MAYOR_PUNTAJE"),
+    (G_MA, "INCONSISTENCIA_2023", ENT,
+     "Solo rural: 1 si el valor m2 vigente 2026 es menor que la mediana del mismo uso 2023 y anio de "
+     "construccion con el puntaje inmediatamente inferior (inconsistencia_2023.py)"),
+    (G_MA, "DETALLE_INCONSISTENCIA_2023", TXT,
+     "Solo rural: metodo 2023 frente a metodo 2027: era modelo y sigue modelo, era modelo y ahora tabla, "
+     "era tabla y sigue tabla... En el predio, los casos de sus construcciones marcadas (si ninguna, "
+     "los de todas), separados por ' / '"),
     (G_BA, "VTER", MON, "Terreno en la base hoy"),
     (G_BA, "VCONST", MON, "Construcciones en la base hoy"),
     (G_BA, "VANEXO", MON, "Anexos en la base hoy"),
@@ -147,8 +153,9 @@ _EXTRA_LIQ = [("LIQUIDACIÓN DE LA CONSTRUCCIÓN", "CAT_USO", TXT, "Categoria de
 _i = next(i for i, c in enumerate(COLUMNAS_CONS) if c[1] == "VALORCONS_CAT_VIGENCIA") + 1
 COLUMNAS_CONS[_i:_i] = _EXTRA_LIQ
 COLUMNAS_CONS += [("MARCAS", "ESPECIAL", ENT, "1 si la construccion esta marcada ESPECIAL en la base")]
-COLUMNAS_CONS += [("MARCAS", m, ENT, d) for _, m, _, d in COLUMNAS_PREDIO
-                  if m in (*MARCAS, "CAMBIO_TIPOLOGIA_ZHF", "INCONSISTENCIA_2023")]
+COLUMNAS_CONS += [("MARCAS", m, fmt, d) for _, m, fmt, d in COLUMNAS_PREDIO
+                  if m in (*MARCAS, "CAMBIO_TIPOLOGIA_ZHF", "INCONSISTENCIA_2023",
+                           "DETALLE_INCONSISTENCIA_2023")]
 
 
 def _var(liq, base, cond=True):
@@ -184,12 +191,8 @@ def construcciones_con_marcas() -> pd.DataFrame:
         d["CAMBIO_TIPOLOGIA_ZHF"] = ids.map(cambio.isin(["SI", "1", "TRUE"]).astype(int)).fillna(0).astype(int).to_numpy()
     else:
         d["CAMBIO_TIPOLOGIA_ZHF"] = 0
-    try:
-        d["INCONSISTENCIA_2023"] = inc.marcar(d).to_numpy()
-    except Exception as e:  # noqa: BLE001 -- la marca es opcional
-        print(f"   (sin INCONSISTENCIA_2023: {e})")
-        d["INCONSISTENCIA_2023"] = np.nan
-    return d
+    # Se calculan aqui con la base cruzada de la corrida (inconsistencia_2023.py).
+    return inc.agregar(d)
 
 
 def predios(cons: pd.DataFrame) -> pd.DataFrame:
@@ -243,6 +246,9 @@ def predios(cons: pd.DataFrame) -> pd.DataFrame:
     for m in (*MARCAS, "CAMBIO_TIPOLOGIA_ZHF", "PREDIO_ESPECIAL"):
         p[m] = p[m].fillna(0).astype(int)
     p["INCONSISTENCIA_2023"] = p["INCONSISTENCIA_2023"].where(rural)
+    import inconsistencia_2023 as inc
+    casos = inc.detalle_predio(cons)
+    p[inc.DETALLE] = p["ID_PREDIO"].astype(str).str.strip().map(casos).fillna("").where(rural, "")
 
     # Suelo: la misma regla del detalle.
     suelo = completar_predio(p[["ID_PREDIO"]].copy())

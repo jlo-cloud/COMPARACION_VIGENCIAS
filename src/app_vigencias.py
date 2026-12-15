@@ -839,8 +839,8 @@ with st.sidebar:
             disabled=not hay_inconsistencia,
             help="INCONSISTENCIA_2023 = 1: el valor por m² vigente 2026 es menor "
                  "que la mediana de las del mismo uso 2023 y año de construcción "
-                 "con el puntaje inmediatamente inferior (Excel "
-                 "MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL). Con Avalúo y Valor total "
+                 "con el puntaje inmediatamente inferior (se calcula en cada "
+                 "corrida, inconsistencia_2023.py). Con Avalúo y Valor total "
                  "construido se toma el predio si alguna de sus construcciones la tiene."
             if hay_inconsistencia else
             "Los datos de esta versión todavía no traen INCONSISTENCIA_2023. "

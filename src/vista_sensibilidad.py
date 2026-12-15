@@ -131,9 +131,8 @@ def _etiqueta(cod: str, zona: str) -> str:
 
 # ---------------------------------------------------------------- datos
 # Inconsistencia 2023 (solo rural): la escribe comparacion_vigencia.py desde el
-# Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL (inconsistencia_2023.py).
+# calculo de inconsistencia_2023.py (sin archivos aparte).
 INCONSISTENCIA = "INCONSISTENCIA_2023"
-EXCEL_INCONSISTENCIA = "MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL"
 COLUMNAS = ["COMUNA", "ZONA", "CON_ANEXO", "PREDIO_ESPECIAL", "CAMBIO_TIPOLOGIA",
             INCONSISTENCIA] + [f"{k}_{b}_{s}" for k in ("AVALUO", "VALORCONS")
                                for b in ("CAT", "COM") for s in ("VIGENCIA", "LIQ")]
@@ -219,8 +218,8 @@ def mostrar_publica(versiones: list, ruta_version, nombre_predio: str, v_base, v
                          help="Alguna construcción del predio vale menos por m² (vigente "
                               "2026) que la mediana de las del mismo uso 2023 y año con el "
                               "puntaje inmediatamente inferior: sube el puntaje y baja el "
-                              f"valor. Solo hay en lo rural. Cuáles son: en el Excel "
-                              f"{EXCEL_INCONSISTENCIA}.")
+                              f"valor. Solo hay en lo rural. Cuáles son: en la columna "
+                              f"{INCONSISTENCIA} del Excel de detalle.")
         if zona == "RURAL" and not hay_inc:
             st.caption("Inconsistencia 2023: los datos de esta versión todavía no traen "
                        "la marca. Sale cuando se vuelva a correr comparacion_vigencia.py.")
@@ -367,5 +366,5 @@ def resumen(p: pd.DataFrame, zona: str, b: str, v_base, v_liq) -> None:
     if "Inconsistencia 2023" in vista.columns:
         st.caption("Inconsistencia 2023: predios con alguna construcción que vale menos por m² "
                    "que las del mismo uso 2023 y año con el puntaje inmediatamente inferior "
-                   f"(BAJA_A_MAYOR_PUNTAJE = SI). Cuáles son: en el Excel {EXCEL_INCONSISTENCIA}, "
-                   "hoja MARCADO, y en la columna INCONSISTENCIA_2023 del Excel de detalle.")
+                   f"(inconsistencia_2023.py). Cuáles son: en la columna INCONSISTENCIA_2023 "
+                   "del Excel de detalle.")

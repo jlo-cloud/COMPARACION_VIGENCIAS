@@ -406,8 +406,8 @@ def vista_resumen(d: pd.DataFrame, zona: str, b: str) -> None:
                      axis=1))
     st.caption("Seleccione una fila para abrir su detalle."
                + (" Inconsistencia 2023: predios con alguna construcción con "
-                  "INCONSISTENCIA_2023 = 1 (BAJA_A_MAYOR_PUNTAJE = SI del Excel "
-                  "MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL)."
+                  "INCONSISTENCIA_2023 = 1 (se calcula en cada corrida, "
+                  "inconsistencia_2023.py)."
                   if "Inconsistencia 2023" in vista.columns else ""))
     sel = st.dataframe(estilo, hide_index=True, width="stretch", on_select="rerun",
                        selection_mode="single-row", key="tabla_resumen",
@@ -621,13 +621,13 @@ with st.sidebar:
                      help="INCONSISTENCIA_2023 = 1: el valor por m² vigente 2026 de la "
                           "construcción es menor que la mediana de las del mismo uso "
                           "2023 y año con el puntaje inmediatamente inferior "
-                          "(BAJA_A_MAYOR_PUNTAJE = SI del Excel "
-                          "MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL). Solo hay en lo rural.")
+                          "(se calcula en cada corrida, inconsistencia_2023.py). "
+                          "Solo hay en lo rural.")
     if zona != "RURAL" or not hay_inc:
         f_inc = "Todos"
         st.caption("Inconsistencia 2023: solo aplica en la zona rural." if hay_inc else
-                   "Inconsistencia 2023: falta el Excel MARCADO_BAJA_PUNTAJE_RURAL_2026_FINAL "
-                   "en input/otros o el detalle es de antes (ver INSUMOS.md).")
+                   "Inconsistencia 2023: el detalle es de una corrida anterior; "
+                   "sale al volver a correr python src/comparacion_vigencia.py.")
     sin = [n for n, c in (("físicos", "F_CAMBIO_FISICO"),
                           ("de reconocimiento", "F_CAMBIO_RECONOCIMIENTO"))
            if not base[c].any()]
